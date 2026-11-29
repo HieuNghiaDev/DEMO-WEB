@@ -20,6 +20,10 @@ class CaseActivity extends Model
         $attributes = parent::attributesToArray();
         // The history API exposes only the safe file descriptor and its scoped download action.
         unset($attributes['metadata']['history_attachments']);
+        // Pattern provenance stays in the audit DB; target readers need not have source-case access.
+        if (isset($attributes['metadata']['pattern_id'])) {
+            foreach (['pattern_id', 'source_case_id', 'request_key', 'request_hash'] as $key) unset($attributes['metadata'][$key]);
+        }
 
         return $attributes;
     }

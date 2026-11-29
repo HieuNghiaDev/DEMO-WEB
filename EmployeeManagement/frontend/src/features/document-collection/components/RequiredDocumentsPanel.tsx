@@ -10,6 +10,7 @@ import {
   Folder,
   Grid2X2,
   List,
+  Plus,
   Search,
   UserRound,
 } from 'lucide-react'
@@ -17,6 +18,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SectionSkeleton } from '../../../components/loading'
 import { IconButton } from '../../../components/ui/IconButton'
+import { Button } from '../../../components/ui/Button'
 import { UserAvatar } from '../../../components/ui/UserAvatar'
 import type { CaseActivity, CaseTask } from '../../case-workspace/types'
 import { useWorkflowCaseDocuments } from '../hooks/useWorkflowCaseDocuments'
@@ -24,6 +26,9 @@ import type { CollectionItem } from '../types'
 import { formatDate, isRequiredDocument, itemToRow } from '../utils'
 import CollectionFeedback from './CollectionFeedback'
 import RequiredDocumentInspector from './RequiredDocumentInspector'
+import ManualDocumentDialog from './ManualDocumentDialog'
+import ApprovedDocumentsFolder from './ApprovedDocumentsFolder'
+import DocumentPatternPanel from '../../document-patterns/DocumentPatternPanel'
 import RequiredWorkflowBadge from './RequiredWorkflowBadge'
 import { requiredWorkflowPresentation, type RequiredWorkflowPresentation } from '../requiredWorkflowPresentation'
 import { REQUIRED_DOCUMENT_PAGE_SIZES, requiredDocumentPage, requiredDocumentRange } from '../requiredDocumentPagination'
@@ -39,6 +44,7 @@ type Props = {
   onDocumentClose?: () => void
   canUpdate: boolean
   canDecideNecessity: boolean
+  canAddManual?: boolean
   canManageTasks: boolean
   canReviewDocuments: boolean
   currentEmployeeId?: number
@@ -58,6 +64,7 @@ export default function RequiredDocumentsPanel({
   onDocumentClose,
   canUpdate,
   canDecideNecessity,
+  canAddManual = false,
   canManageTasks,
   canReviewDocuments,
   currentEmployeeId,
@@ -79,6 +86,8 @@ export default function RequiredDocumentsPanel({
   const [referenceTime] = useState(Date.now)
   const [pageNumber, setPageNumber] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [adding, setAdding] = useState(false)
+  const [creationNotice, setCreationNotice] = useState('')
 
   const required = useMemo(() => collection.items.filter(isRequiredDocument), [collection.items])
   const acquisitionOptions = useMemo(
@@ -90,7 +99,7 @@ export default function RequiredDocumentsPanel({
     return required.filter(item => {
       const state = deriveWorkState(item)
       const overdue = item.active_task?.is_overdue ?? false
-      if (term && !`${item.title} ${item.document_type?.code ?? ''} ${item.document_type?.name_ja ?? ''} ${acquisitionLabel(item)}`.toLocaleLowerCase().includes(term)) return false
+      if (term && !`${item.title} ${item.document_type?.code ?? item.document_code ?? ''} ${item.description ?? ''} ${item.document_type?.name_ja ?? ''} ${acquisitionLabel(item)}`.toLocaleLowerCase().includes(term)) return false
       if (methodFilter !== 'all' && acquisitionLabel(item) !== methodFilter) return false
       if (filter === 'mine' && item.active_task?.assigned_employee?.id !== currentEmployeeId) return false
       if (filter === 'overdue' && !overdue) return false
@@ -134,12 +143,21 @@ export default function RequiredDocumentsPanel({
   ]
 
   return <div className="dc-preview dc-production dc-required" aria-label="必要資料ワークスペース">
+    {adding && canAddManual && <ManualDocumentDialog caseId={caseId} onClose={() => setAdding(false)} onCreated={id => {
+      setAdding(false); setQuery(''); setFilter('all'); setMethodFilter('all'); setPageNumber(Math.floor(required.length / pageSize) + 1)
+      setSelectedId(id); setCreationNotice('必要資料を追加しました。')
+      void refresh().then(loaded => { if (!loaded) setCreationNotice('資料は追加済みです。一覧を再読み込みしてください。') })
+        .catch(() => setCreationNotice('資料は追加済みです。一覧を再読み込みしてください。'))
+    }}/>}
     <div className="dc-required-section">
       <header className="dc-required-page-head">
         <span className="dc-required-heading-icon" aria-hidden="true"><Folder size={20}/></span>
-        <div><h2>必要資料</h2><p>この案件で「必要」と判断された資料を管理します。</p></div>
-        {!canUpdate && <span className="dc-meta">閲覧のみ</span>}
+        <div className="min-w-0 flex-1"><h2>必要資料</h2><p>この案件で「必要」と判断された資料を管理します。</p></div>
+        {canAddManual && <Button variant="primary" icon={<Plus size={16}/>} className="shrink-0" onClick={() => { setCreationNotice(''); setAdding(true) }}>資料を追加</Button>}
+        {!canUpdate && !canAddManual && <span className="dc-meta">閲覧のみ</span>}
       </header>
+      {creationNotice && <p role="status" className="dc-feedback">{creationNotice}</p>}
+      <ApprovedDocumentsFolder caseId={caseId} revision={collection.items}/>
 
       <div className="dc-required-metrics" aria-label="必要資料サマリー">
         <SummaryCard icon={<FileStack size={16}/>} label="必要資料" value={required.length} tone="indigo" />
@@ -150,6 +168,7 @@ export default function RequiredDocumentsPanel({
       </div>
     </div>
 
+    {canDecideNecessity && <DocumentPatternPanel key={`${caseId}:${currentEmployeeId ?? 0}`} caseId={caseId} onApplied={refresh}/>}
     <div className="dc-required-section">
       <h3 className="dc-required-filter-heading">絞り込み</h3>
       <div className="dc-required-controls">
@@ -267,7 +286,7 @@ function acquisitionLabel(item: CollectionItem) {
 
 function documentDescription(item: CollectionItem) {
   const row = itemToRow(item)
-  return [row.source || acquisitionLabel(item), row.target ? `対象：${row.target}` : null].filter(Boolean).join(' / ')
+  return item.description?.trim() || [row.source || acquisitionLabel(item), row.target ? `対象：${row.target}` : null].filter(Boolean).join(' / ')
 }
 function taskDeadline(item: CollectionItem) { return item.active_task ? item.active_task.due_at : item.response_deadline }
 function deadlineState(value: string | null, state: WorkState, referenceTime: number, overdue: boolean): 'normal' | 'soon' | 'overdue' | 'completed' {

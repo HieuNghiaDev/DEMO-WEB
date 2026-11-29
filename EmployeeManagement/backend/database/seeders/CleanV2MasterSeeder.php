@@ -16,7 +16,7 @@ class CleanV2MasterSeeder extends Seeder
         $this->call(RolePermissionSeeder::class); // Catalog only, even on an empty installation.
         $this->call(TaskVisibilityPermissionSeeder::class);
         $this->call(TaskWorkflowPermissionSeeder::class);
-        $this->call([CaseTypeSeeder::class, PersonaSeeder::class, DocumentTypeMasterSeeder::class, DocumentPurposeSeeder::class, CaseTypeDocumentRuleMasterSeeder::class]);
+        $this->call([CaseTypeSeeder::class, PersonaSeeder::class, DocumentTypeMasterSeeder::class, DocumentPurposeSeeder::class, CaseTypeDocumentRuleMasterSeeder::class, SharedCaseDocumentRuleSeeder::class]);
         $this->call(DocumentGenerationTemplateSeeder::class);
         if (! DB::table('document_templates')->exists()) {
             $this->call(CaseWorkspaceTemplateSeeder::class);

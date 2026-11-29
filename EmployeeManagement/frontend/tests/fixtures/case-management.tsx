@@ -9,13 +9,14 @@ import { AuthProvider } from '../../src/contexts/AuthContext'
 import { CaseManagement } from '../../src/pages/BusinessQuest'
 import type { CaseWorkspace } from '../../src/features/case-workspace/types'
 import type { CaseClient, CaseEmployee, CaseTypeOption } from '../../src/features/case-management/types'
-import { caseTypeOptions } from '../../src/features/case-management/helpers'
+import { caseTypeOptions, registrationCategories } from '../../src/features/case-management/helpers'
 import type { CaseTaskDelegation } from '../../src/features/case-management/api'
 import '../../src/index.css'
 
 if (!import.meta.env.DEV) throw new Error('Development fixture only')
 const clients: CaseClient[] = [{ id: 1, name: '試験依頼者 山田', name_kana: 'ヤマダ', client_type: 'individual', phone: '090-0000-0001', email: 'yamada@example.test', address: '東京都 テスト住所', nationality: 'JP' }, { id: 2, name: 'NGUYEN VAN A', name_kana: 'グエン・ヴァン・ア', client_type: 'individual', phone: '090-0000-0002', email: 'nguyen@example.test', address: '大阪府 テスト住所', nationality: 'VN' }]
-const types: CaseTypeOption[] = [{ id: 10, name: '労災', children: [{ id: 11, name: '障害（補償）給付', parent_id: 10 }] }, { id: 20, name: '交通事故', children: [{ id: 21, name: '後遺障害', parent_id: 20 }] }, { id: 30, name: 'その他' }]
+const types: CaseTypeOption[] = [{ id: 10, name: '労災', reference_prefix: 'R', children: [{ id: 11, name: '障害（補償）給付', parent_id: 10 }] }, { id: 20, name: '交通事故', reference_prefix: 'KT', children: [{ id: 21, name: '後遺障害', parent_id: 20 }] }, { id: 30, name: 'その他' }, ...registrationCategories.filter(type => !['R', 'KT'].includes(type.prefix)).map((type, index) => ({ id: 40 + index, name: type.name, reference_prefix: type.prefix }))]
+const referenceCounters = new Map<string, number>()
 const employees: CaseEmployee[] = [{ id: 1, full_name: '試験担当者 佐藤', full_name_kana: null, position_title: '担当', employee_status: 'active', department: { id: 1, name: '法律業務部' } }, { id: 2, full_name: '非在籍の試験担当者', full_name_kana: null, position_title: null, employee_status: 'inactive', department: null }]
 const makeCase = (id: number): CaseWorkspace => ({ id, title: `事故相談 ${id}`, case_type: id % 2 ? '労災' : '交通事故', case_type_id: id % 2 ? 10 : 20, case_type_option: { id: id % 2 ? 10 : 20, name: id % 2 ? '労災' : '交通事故' }, status: id % 2 ? 'active' : 'waiting_documents', priority: 'normal', summary: '相談内容と現在の状況を確認するためのテスト案件。', opened_at: '2026-08-31T00:00:00.000000Z', target_completion_at: '2026-09-30T00:00:00.000000Z', created_at: '2026-08-31T01:00:00Z', updated_at: '2026-08-31T01:00:00Z', client: clients[(id - 1) % 2], assigned_employee: employees[0], documents_count: 0, confirmed_documents_count: 0, documents: [], precedents: [], meeting_logs: [], custom_sections: [], parties: [], deadlines: [], case_tasks: [], activities: [] })
 let cases = Array.from({ length: 12 }, (_, index) => makeCase(index + 1))
@@ -53,7 +54,12 @@ api.defaults.adapter = async config => {
   else if (url === '/case-files' && method === 'get') data = { case_files: cases }
   else if (url === '/case-files' && method === 'post') {
     const type = caseTypeOptions(types).find(type => type.id === payload.case_type_id)
-    const item = Object.assign(makeCase(99), payload, { case_type: type?.name, case_type_option: type, client: clients.find(client => client.id === payload.client_id), assigned_employee: employees.find(employee => employee.id === payload.assigned_employee_id) ?? null })
+    const client = clients.find(client => client.id === payload.client_id) ?? { id: 99, ...payload.client }
+    const prefix = type?.reference_prefix
+    const number = (referenceCounters.get(prefix ?? '') ?? 0) + 1
+    if (prefix) referenceCounters.set(prefix, number)
+    const reference = prefix ? `${prefix}-${String(number).padStart(3, '0')}` : null
+    const item = Object.assign(makeCase(99), payload, { ...(reference ? { reference_number: reference, title: `${reference} ${client.name}` } : {}), case_type: type?.name, case_type_option: type, client, assigned_employee: employees.find(employee => employee.id === payload.assigned_employee_id) ?? null })
     if (Array.isArray(payload.task_delegations)) caseDelegations.set(item.id, payload.task_delegations)
     cases.unshift(item); data = { case_file: item }
   } else {

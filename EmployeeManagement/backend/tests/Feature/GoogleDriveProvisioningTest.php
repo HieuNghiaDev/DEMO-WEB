@@ -35,6 +35,8 @@ class GoogleDriveProvisioningTest extends TestCase
             ->andReturn($this->folder('case_folder'));
         $drive->shouldReceive('ensureFolder')->once()->with('case_folder', '作成書類', 'case_file:'.$caseFile->id.':generated_documents')
             ->andReturn($this->folder('generated_folder'));
+        $drive->shouldReceive('ensureFolder')->once()->with('case_folder', '確認済み資料', 'case_file:'.$caseFile->id.':approved_documents')
+            ->andReturn($this->folder('approved_folder'));
         $drive->shouldReceive('ensureFolder')->once()->with('case_folder', '写真・連絡面談記録', 'case_file:'.$caseFile->id.':history_attachments')
             ->andReturn($this->folder('history_folder'));
 
@@ -44,9 +46,9 @@ class GoogleDriveProvisioningTest extends TestCase
 
         $this->assertSame('case_folder', $first->external_folder_id);
         $this->assertSame($first->id, $again->id);
-        $this->assertDatabaseCount('external_storage_locations', 5);
+        $this->assertDatabaseCount('external_storage_locations', 6);
         $this->assertSame(1, ExternalStorageLocation::where('entity_type', 'client')->where('entity_id', $client->id)->count());
-        $this->assertSame(3, ExternalStorageLocation::where('entity_type', 'case_file')->where('entity_id', $caseFile->id)->count());
+        $this->assertSame(4, ExternalStorageLocation::where('entity_type', 'case_file')->where('entity_id', $caseFile->id)->count());
     }
 
     public function test_drive_failure_keeps_client_and_retry_can_succeed(): void

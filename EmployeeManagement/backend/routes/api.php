@@ -58,6 +58,10 @@ Route::middleware([
     'password.changed',
 ])->group(function () {
 
+    Route::get('/quick-history', [\App\Http\Controllers\Api\QuickHistoryController::class, 'index']);
+    Route::get('/quick-history/clients', [\App\Http\Controllers\Api\QuickHistoryController::class, 'clients']);
+    Route::post('/quick-history', [\App\Http\Controllers\Api\QuickHistoryController::class, 'store']);
+
     Route::post('/mfa/step-up', [\App\Http\Controllers\Api\MfaController::class, 'stepUp'])->middleware('throttle:mfa-step-up');
     Route::post('/mfa/recovery-codes/regenerate', [\App\Http\Controllers\Api\MfaController::class, 'regenerate'])->middleware('throttle:mfa-codes');
     Route::post('/mfa/device/change', [\App\Http\Controllers\Api\MfaController::class, 'changeDevice'])->middleware('throttle:mfa-device');
@@ -257,6 +261,18 @@ Route::middleware([
         ->middleware('permission:case.view');
 
     Route::prefix('case-files/{caseFile}')->group(function () {
+        Route::get('approved-documents', [\App\Http\Controllers\Api\ApprovedDocumentExportController::class, 'show'])
+            ->middleware('permission:case.view');
+        Route::post('approved-documents/sync', [\App\Http\Controllers\Api\ApprovedDocumentExportController::class, 'store'])
+            ->middleware(['permission:case.view', 'throttle:6,1']);
+        Route::prefix('document-patterns')->middleware('permission:case.view')->controller(\App\Http\Controllers\Api\CaseDocumentPatternController::class)->group(function () {
+            Route::get('/', 'index');
+            Route::put('profile', 'profile');
+            Route::post('/', 'store');
+            Route::post('explain', 'explain')->middleware('throttle:case-pattern-gemini');
+            Route::get('{pattern}/preview', 'preview')->whereNumber('pattern');
+            Route::post('{pattern}/apply', 'apply')->whereNumber('pattern');
+        });
         Route::get('task-delegations', [CaseFileController::class, 'taskDelegations'])->middleware('permission:case.assign');
         Route::put('task-delegations', [CaseFileController::class, 'replaceTaskDelegations'])->middleware('permission:case.assign');
         Route::prefix('interpretation-requests')->controller(\App\Http\Controllers\Api\InterpretationRequestController::class)->group(function () {
@@ -276,6 +292,8 @@ Route::middleware([
         Route::post('document-collection/initialize', [CaseDocumentInitializationController::class, 'initialize'])
             ->middleware('permission:case.update');
         Route::get('document-collection', [CaseDocumentCollectionController::class, 'index'])
+            ->middleware('permission:case.view');
+        Route::post('document-collection', [\App\Http\Controllers\Api\ManualCaseDocumentController::class, 'store'])
             ->middleware('permission:case.view');
         Route::patch('document-collection/bulk-necessity', [CaseDocumentCollectionController::class, 'bulkUpdateNecessity'])
             ->middleware('permission:case.update');

@@ -181,7 +181,7 @@ class CaseDocumentCreationController extends Controller
 
         return response($bytes, 200, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => HeaderUtils::makeDisposition('attachment', $renderer->filename($instance, $caseFile->id), 'document-'.$caseDocument->id.'.pdf'),
+            'Content-Disposition' => HeaderUtils::makeDisposition('attachment', $renderer->filename($instance, $caseFile), 'document-'.$caseDocument->id.'.pdf'),
         ]);
     }
 

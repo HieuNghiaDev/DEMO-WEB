@@ -457,6 +457,7 @@ class CaseDocumentCreationApiTest extends TestCase
 
     public function test_approved_pdf_download_contains_japanese_pdf_and_safe_snapshot_filename(): void
     {
+        $this->case->update(['reference_number' => 'R-001']);
         $draft = $this->validDraft(['client_name' => '../山田/太郎:確認', 'notes' => '日本語の保存内容です。']);
         $this->postJson($this->url().'/review', ['draft_data' => $draft])->assertOk();
         $this->historicalApprovedFixture();
@@ -468,6 +469,7 @@ class CaseDocumentCreationApiTest extends TestCase
         $this->assertGreaterThan(5000, strlen($response->getContent()));
         $disposition = rawurldecode($response->headers->get('Content-Disposition'));
         $this->assertStringContainsString('attachment;', $disposition);
+        $this->assertStringContainsString('R-001', $disposition);
         $this->assertStringContainsString('委任契約書', $disposition);
         $this->assertStringContainsString('v1', $disposition);
         $this->assertStringContainsString('山田_太郎_確認', $disposition);
@@ -580,6 +582,7 @@ class CaseDocumentCreationApiTest extends TestCase
 
     public function test_drive_upload_reuses_pdf_snapshot_and_stores_one_artifact_across_repeated_requests(): void
     {
+        $this->case->update(['reference_number' => 'KT-001']);
         $draft = $this->validDraft();
         $this->postJson($this->url().'/review', ['draft_data' => $draft])->assertOk();
         $this->historicalApprovedFixture();
@@ -591,7 +594,7 @@ class CaseDocumentCreationApiTest extends TestCase
         $this->app->instance(DocumentPdfRenderer::class, $pdf);
         $drive = Mockery::mock(GoogleDriveService::class);
         $drive->shouldReceive('canWriteGeneratedDocuments')->andReturn(true);
-        $drive->shouldReceive('storeGeneratedPdf')->once()->with('%PDF-real-pipeline-output', Mockery::on(fn ($name) => str_contains($name, '依頼者株式会社')), 'generated_folder', Mockery::pattern('/^[a-f0-9]{64}$/'))->andReturn($this->remoteArtifact());
+        $drive->shouldReceive('storeGeneratedPdf')->once()->with('%PDF-real-pipeline-output', Mockery::on(fn ($name) => str_contains($name, '依頼者株式会社') && str_contains($name, 'KT-001')), 'generated_folder', Mockery::pattern('/^[a-f0-9]{64}$/'))->andReturn($this->remoteArtifact());
         $this->app->instance(GoogleDriveService::class, $drive);
         $this->mockGeneratedFolder();
         $this->postJson($this->url().'/google-drive')->assertOk()->assertJsonPath('drive.artifact.url', 'https://drive.google.com/file/d/test_pdf/view');
@@ -1006,8 +1009,45 @@ class CaseDocumentCreationApiTest extends TestCase
             ->assertJsonCount(0, 'versions');
     }
 
+    public function test_c001_saved_files_use_case_reference_and_preserve_previous_versions_on_retry(): void
+    {
+        $this->case->update(['reference_number' => 'KK-001']);
+        config(['services.google_drive.c001_template_folder_id' => 'official_template_folder',
+            'services.google_drive.c001_template_file_name' => 'official-c001.xlsx']);
+        $drive = Mockery::mock(GoogleDriveService::class);
+        $drive->shouldReceive('resolveExactTemplateFile')->twice()->andReturn(['id' => 'master', 'name' => 'official-c001.xlsx']);
+        $drive->shouldReceive('downloadFileContent')->twice()->with('master')->andReturn('master-bytes');
+        $drive->shouldReceive('ensureGeneratedWorkbookCopy')->twice()->andReturnUsing(function ($master, $folder, $filename) {
+            $this->assertMatchesRegularExpression('/^C-001_委任契約書_KK-001_.*_v[12]\.xlsx$/u', $filename);
+            preg_match('/_v(\d+)\.xlsx$/', $filename, $version);
+            return ['id' => 'copy-'.$version[1], 'url' => 'https://example.test/copy-'.$version[1], 'name' => $filename];
+        });
+        $drive->shouldReceive('replaceWorkbookContent')->twice();
+        $drive->shouldReceive('storeGeneratedPdf')->twice()->andReturnUsing(function ($bytes, $filename) {
+            $this->assertMatchesRegularExpression('/^C-001_委任契約書_KK-001_.*_v[12]\.pdf$/u', $filename);
+            preg_match('/_v(\d+)\.pdf$/', $filename, $version);
+            return ['external_file_id' => 'pdf-'.$version[1], 'external_url' => 'https://example.test/pdf-'.$version[1], 'filename' => $filename];
+        });
+        $this->app->instance(GoogleDriveService::class, $drive);
+        $this->mock(C001WorkbookService::class)->shouldReceive('fill')->twice()->andReturn('filled-workbook');
+        $this->mock(C001WorkbookPdfConverter::class)->shouldReceive('convert')->twice()->with('filled-workbook')->andReturn('%PDF-synthetic');
+        $this->mock(GoogleDriveProvisioningService::class)->shouldReceive('provisionGeneratedDocuments')->twice()
+            ->andReturn(new ExternalStorageLocation(['external_folder_id' => 'generated_folder']));
+        $firstArtifacts = null;
+        foreach ([1 => 20, 2 => 22] as $version => $fee) {
+            $this->postJson($this->url().'/review', ['draft_data' => ['client_name' => 'ignored'], 'success_fee_percentage' => $fee])->assertOk();
+            $this->postJson($this->url().'/c001/sync', ['success_fee_percentage' => $fee])->assertOk();
+            $this->postJson($this->url().'/c001/sync', ['success_fee_percentage' => $fee])->assertOk();
+            $artifacts = CaseGeneratedDocument::where('version', 1)->sole()->artifacts()->orderBy('id')->get()->map->getAttributes()->all();
+            if ($version === 1) $firstArtifacts = $artifacts;
+            else $this->assertSame($firstArtifacts, $artifacts);
+            $this->assertDatabaseCount('generated_document_artifacts', $version * 2);
+        }
+    }
+
     public function test_c001_final_confirmation_creates_separate_versions_without_overwriting_history(): void
     {
+        $this->case->update(['reference_number' => 'KK-001']);
         config()->set('services.google_drive.c001_template_folder_id', 'official_template_folder');
         config()->set('services.google_drive.c001_template_file_name', 'official-c001.xlsx');
 
@@ -1017,6 +1057,7 @@ class CaseDocumentCreationApiTest extends TestCase
         $drive->shouldReceive('downloadFileContent')->times(3)->with('master')->andReturn('master-bytes');
         $drive->shouldReceive('ensureGeneratedWorkbookCopy')->times(3)
             ->andReturnUsing(function (string $masterId, string $folderId, string $filename): array {
+                $this->assertStringStartsWith('C-001_委任契約書_KK-001_', $filename);
                 preg_match('/_v(\d+)\.xlsx$/', $filename, $matches);
                 $version = $matches[1] ?? 'unknown';
 
@@ -1029,6 +1070,7 @@ class CaseDocumentCreationApiTest extends TestCase
         $drive->shouldReceive('replaceWorkbookContent')->times(3);
         $drive->shouldReceive('storeGeneratedPdf')->times(3)
             ->andReturnUsing(function (string $bytes, string $filename): array {
+                $this->assertStringStartsWith('C-001_委任契約書_KK-001_', $filename);
                 preg_match('/_v(\d+)\.pdf$/', $filename, $matches);
                 $version = $matches[1] ?? 'unknown';
                 $expectedFee = ['1' => '20', '2' => '22', '3' => '24'][$version] ?? 'unknown';

@@ -17,7 +17,7 @@ use Illuminate\Validation\ValidationException;
 final class CaseOperationalAccess
 {
     private const TABLE = 'case_operational_grants';
-    public const FLAGS = ['create_tasks', 'review_tasks', 'edit_overview'];
+    public const FLAGS = ['create_tasks', 'review_tasks', 'edit_overview', 'add_documents'];
 
     /** Keep the authority contract for installations that have yet to install the five roles. */
     public static function enforced(): bool
@@ -28,6 +28,13 @@ final class CaseOperationalAccess
     public static function ready(): bool
     {
         return self::requestValue('case_operations.schema', fn () => Schema::hasTable(self::TABLE));
+    }
+
+    public static function manualDocumentsReady(): bool
+    {
+        return self::requestValue('case_operations.manual_schema', fn () => self::ready()
+            && Schema::hasColumn(self::TABLE, 'add_documents')
+            && Schema::hasColumns('case_documents', ['document_code', 'description']));
     }
 
     private static function requestValue(string $key, callable $load): mixed
@@ -66,6 +73,8 @@ final class CaseOperationalAccess
                 'create_tasks' => $user?->hasPermission('task.manage') ?? false,
                 'review_tasks' => $user?->hasPermission('task.review') ?? false,
                 'edit_overview' => $user?->hasPermission('case.update') ?? false,
+                'add_documents' => self::manualDocumentsReady() && self::activeEmployee($user) && self::isSupervisor($user)
+                    && $user->hasPermission('case.view') && $user->hasPermission('document.create'),
                 'manage_tasks' => $user?->hasPermission('task.manage') ?? false,
                 'delegate' => self::canDelegate($user),
             ];
@@ -89,6 +98,7 @@ final class CaseOperationalAccess
                     || (bool) ($grant->create_tasks ?? false),
                 'review_tasks' => (bool) ($grant->review_tasks ?? false),
                 'edit_overview' => (bool) ($grant->edit_overview ?? false),
+                'add_documents' => self::manualDocumentsReady() && (bool) ($grant->add_documents ?? false),
                 'manage_tasks' => false,
                 'delegate' => false,
             ];
@@ -146,11 +156,12 @@ final class CaseOperationalAccess
     {
         return [
             'task_delegations' => ['sometimes', 'array', 'max:100'],
-            'task_delegations.*' => ['required', 'array:user_id,create_tasks,review_tasks,edit_overview'],
+            'task_delegations.*' => ['required', 'array:user_id,create_tasks,review_tasks,edit_overview,add_documents'],
             'task_delegations.*.user_id' => ['required', 'integer', 'distinct', 'min:1'],
             'task_delegations.*.create_tasks' => ['required', 'boolean'],
             'task_delegations.*.review_tasks' => ['required', 'boolean'],
             'task_delegations.*.edit_overview' => ['required', 'boolean'],
+            'task_delegations.*.add_documents' => ['sometimes', 'boolean'],
         ];
     }
 
@@ -168,7 +179,7 @@ final class CaseOperationalAccess
     {
         return DB::table(self::TABLE)->where('case_file_id', $case->id)->orderBy('user_id')->get()
             ->map(fn (object $row) => ['user_id' => (int) $row->user_id, ...array_map(
-                fn (string $flag) => (bool) $row->$flag, array_combine(self::FLAGS, self::FLAGS))])->all();
+                fn (string $flag) => (bool) ($row->$flag ?? false), array_combine(self::FLAGS, self::FLAGS))])->all();
     }
 
     /** Caller owns the transaction and case lock (a new case is already locked by insertion). */
@@ -181,7 +192,11 @@ final class CaseOperationalAccess
         $data = [];
         foreach ($rows as $row) {
             $target = $candidates->get($row['user_id']);
-            $flags = array_map(fn ($flag) => (bool) $row[$flag], array_combine(self::FLAGS, self::FLAGS));
+            $flags = array_map(fn ($flag) => (bool) ($row[$flag] ?? false), array_combine(self::FLAGS, self::FLAGS));
+            if (! self::manualDocumentsReady()) {
+                if ($flags['add_documents']) throw ValidationException::withMessages(['task_delegations' => '資料追加権限の設定が必要です。']);
+                unset($flags['add_documents']);
+            }
             if (! $target || ! in_array(true, $flags, true) || ! CaseAccessService::contentAllows($target, $case->id, 'write')) {
                 throw ValidationException::withMessages(['task_delegations' => '対象案件を操作できる在籍社員と権限を選択してください。']);
             }

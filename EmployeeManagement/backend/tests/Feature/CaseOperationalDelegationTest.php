@@ -207,4 +207,55 @@ class CaseOperationalDelegationTest extends B21TestCase
         $this->putJson($url, ['revision' => $revision, 'task_delegations' => []])->assertServerError();
         $this->assertDatabaseHas('case_operational_grants', ['case_file_id' => $case->id, 'user_id' => $staff->id, 'create_tasks' => true]);
     }
+
+    #[TestWith(['lawyer', 'staff'])]
+    #[TestWith(['admin', 'legal_assistant'])]
+    public function test_manual_document_grant_is_explicit_case_scoped_and_never_grants_template_selection(string $supervisor, string $role): void
+    {
+        $actor = $this->account('document-supervisor', $supervisor);
+        $operator = $this->account('document-operator', $role);
+        $case = $this->normalCase(); $other = $this->normalCase();
+        $base = "/api/case-files/{$case->id}";
+        $candidate = $case->documents()->create(['title' => 'Candidate', 'category' => 'Synthetic']);
+        $payload = ['request_key' => (string) \Illuminate\Support\Str::uuid(), 'document_code' => 'ADD-001', 'title' => 'Scoped manual document', 'description' => 'Synthetic description'];
+        $this->replaceGrants($actor, $case, [$this->grant($operator, create: true, edit: true)]);
+        $this->actingAs($operator, 'sanctum')->getJson($base.'/workspace')->assertOk()->assertJsonPath('operations.add_documents', false);
+        $this->postJson($base.'/document-collection', $payload)->assertForbidden();
+        $this->replaceGrants($actor, $case, [[...$this->grant($operator), 'add_documents' => true]]);
+        $this->actingAs($operator, 'sanctum')->getJson($base.'/workspace')->assertOk()
+            ->assertJsonPath('operations.add_documents', true)->assertJsonPath('operations.edit_overview', false)
+            ->assertJsonPath('can_decide_document_necessity', false);
+        $this->postJson($base.'/document-collection', $payload)->assertCreated()
+            ->assertJsonPath('document.created_by_employee_id', $operator->employee_id);
+        $this->postJson("/api/case-files/{$other->id}/document-collection", $payload)->assertForbidden();
+        $this->patchJson($base.'/document-collection/'.$candidate->id, ['necessity_status' => 'required'])->assertForbidden();
+        $this->patchJson($base.'/document-collection/bulk-necessity', ['ids' => [$candidate->id], 'necessity_status' => 'required'])->assertForbidden();
+        $this->patchJson($base.'/client-overview', ['name' => 'Denied'])->assertForbidden();
+        $this->getJson($base.'/task-delegations')->assertForbidden();
+        $this->replaceGrants($actor, $case, []);
+        $this->actingAs($operator, 'sanctum')->postJson($base.'/document-collection', $payload)->assertForbidden();
+        $this->assertSame('undetermined', $candidate->fresh()->necessity_status);
+        $this->assertSame(2, $case->documents()->count());
+    }
+
+    public function test_document_grant_cannot_bypass_read_only_scope_or_inactive_employee(): void
+    {
+        $lawyer = $this->account('document-lawyer', 'lawyer');
+        $staff = $this->account('document-staff', 'staff');
+        $case = $this->normalCase();
+        $this->replaceGrants($lawyer, $case, [[...$this->grant($staff), 'add_documents' => true]]);
+        $case->forceFill(['is_confidential' => true])->save();
+        $url = "/api/case-files/{$case->id}/document-collection";
+        $payload = ['request_key' => (string) \Illuminate\Support\Str::uuid(), 'document_code' => 'ADD-001', 'title' => 'Denied'];
+        $this->actingAs($staff, 'sanctum')->postJson($url, $payload)->assertNotFound();
+        $staff->getConnection()->table('case_memberships')->insert([
+            'case_file_id' => $case->id, 'user_id' => $staff->id, 'employee_id' => $staff->employee_id,
+            'can_read' => true, 'can_write' => false, 'can_read_confidential' => true, 'expires_at' => now()->addDay(),
+        ]);
+        $this->postJson($url, $payload)->assertForbidden();
+        $this->getJson("/api/case-files/{$case->id}/workspace")->assertOk()->assertJsonPath('operations.add_documents', false);
+        $staff->employee()->update(['status' => 'inactive']);
+        $this->actingAs($staff->fresh(), 'sanctum')->postJson($url, $payload)->assertUnauthorized();
+        $this->assertSame(0, $case->documents()->count());
+    }
 }

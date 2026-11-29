@@ -28,6 +28,7 @@ export default function RequiredDocumentBasicInfo({ detail, title, code, method,
       <dl className="dc-required-info-list">
         <InfoRow icon={<FileText/>} label="資料コード" value={code}/>
         <InfoRow icon={<FileText/>} label="資料名" value={title}/>
+        <InfoRow icon={<FileText/>} label="資料の説明" value={<span className="whitespace-pre-wrap break-words">{detail?.description || detail?.document_type?.description || '—'}</span>}/>
         <InfoRow icon={<FileText/>} label="取得方法" value={<span className="dc-required-accent-value">{method}</span>} action={onEditAcquisition && <button type="button" onClick={onEditAcquisition} aria-label="取得情報を編集">編集</button>}/>
         <InfoRow icon={<Target/>} label="必要性" value={necessity ? <span className={`dc-required-info-pill ${necessity === 'required' ? 'is-required' : ''}`}><i/>{necessityLabels[necessity]}</span> : '—'}/>
         <InfoRow icon={<CircleDot/>} label="取得状況" value={<RequiredWorkflowBadge status={status.key}/>}/>

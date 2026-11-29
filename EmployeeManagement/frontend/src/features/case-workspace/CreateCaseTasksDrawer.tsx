@@ -75,7 +75,7 @@ function CreateCaseTasksDrawerContent({ caseId, initialSelectedIds = emptyIds, o
   const remainingSlots = batchLimit - selectedDocuments.length
   const keyword = normalize(query.trim())
   const matching = documents.filter(document => normalize([
-    document.title, document.document_type?.name_ja, document.document_type?.code, document.category,
+    document.title, document.document_type?.name_ja, document.document_type?.code, document.document_code, document.category,
   ].join(' ')).includes(keyword))
   const visibleEligible = matching.filter(document => !hasExistingDocumentTask(document)
     && (!selectedOnly || selection.has(document.id)))
@@ -339,7 +339,7 @@ function RequirementRow({ document, isSelected, disabled, expanded, override, as
         <FileText size={16} className="shrink-0 text-[var(--tm-text-secondary)]" aria-hidden="true" />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            {document.document_type?.code && <span className="whitespace-nowrap rounded-md bg-[var(--tm-surface-elevated)] px-1.5 py-0.5 font-mono text-xs text-[var(--tm-text-secondary)]">{document.document_type.code}</span>}
+            {(document.document_type?.code ?? document.document_code) && <span className="whitespace-nowrap rounded-md bg-[var(--tm-surface-elevated)] px-1.5 py-0.5 font-mono text-xs text-[var(--tm-text-secondary)]">{document.document_type?.code ?? document.document_code}</span>}
             <strong className="min-w-0 [overflow-wrap:anywhere] text-sm font-medium">{title}</strong>
           </span>
           {locked && <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--tm-text-secondary)]">

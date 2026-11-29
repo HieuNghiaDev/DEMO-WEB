@@ -420,7 +420,8 @@ export default function CaseListView(props: Props) {
               {/* Rows */}
               <div className="cm-cc-list">
                 {visible.map(item => {
-                  const title = item.title === generatedCaseTitle(item.customerName, item.caseType.split(' / ').at(-1) ?? '') ? null : item.title
+                  const displayName = `${item.code} ${item.customerName}`
+                  const title = item.title === displayName || item.title === generatedCaseTitle(item.customerName, item.caseType.split(' / ').at(-1) ?? '') ? null : item.title
                   const isAssigningThis = assigningCaseId === item.id
                   const statusCfg = statusConfig[item.status]
                   const docPct   = safeProgress(item.documentsDone, item.documentsTotal)
@@ -447,15 +448,9 @@ export default function CaseListView(props: Props) {
                         <div className="cm-cc-client">
                           <UserAvatar name={item.customerName} stableKey={item.customerId} size="md" />
                           <div className="min-w-0 flex-1">
-                            <span className="cm-cc-client-name">{item.customerName}</span>
-                            <div className="cm-cc-client-sub">
-                              <span className="cm-cc-client-code">{item.code}</span>
-                              {item.customerKana && <span className="cm-cc-client-kana">· {item.customerKana}</span>}
-                            </div>
-                            {title
-                              ? <span className="cm-cc-client-title is-real">{title}</span>
-                              : <span className="cm-cc-client-title">案件名未設定</span>
-                            }
+                            <span className="cm-cc-client-name" title={displayName}>{displayName}</span>
+                            {item.customerKana && <div className="cm-cc-client-sub"><span className="cm-cc-client-kana">{item.customerKana}</span></div>}
+                            {title && <span className="cm-cc-client-title is-real">{title}</span>}
                           </div>
                         </div>
 
@@ -583,8 +578,7 @@ export default function CaseListView(props: Props) {
                       <div className="cm-mobile-card-identity">
                         <UserAvatar name={item.customerName} stableKey={item.customerId} size="md" />
                         <div className="cm-mobile-card-name-block">
-                          <p className="cm-mobile-client-name">{item.customerName}</p>
-                          <p className="cm-mobile-case-code">{item.code}</p>
+                          <p className="cm-mobile-client-name" title={`${item.code} ${item.customerName}`}>{item.code} {item.customerName}</p>
                         </div>
                       </div>
                       {/* Right: action only (status moved below) */}

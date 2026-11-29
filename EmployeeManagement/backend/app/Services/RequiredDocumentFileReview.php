@@ -116,6 +116,7 @@ class RequiredDocumentFileReview
             $document->update(['collection_status' => 'received', 'review_status' => $confirm ? 'reviewed' : 'returned',
                 'fulfillment_status' => $confirm ? 'satisfied' : 'insufficient']);
             if ($assignment) $authority->recordInternal($request->user(), $assignment, $confirm);
+            if ($confirm) ApprovedDocumentExportService::request($document->id);
             app(CaseWorkspaceAuditService::class)->record($case, $request,
                 $confirm ? '資料を確認済みに変更' : '資料を差し戻し',
                 $document->title.($reason ? "\n理由: ".$reason : '').($detail ? "\n".$detail : ''), [

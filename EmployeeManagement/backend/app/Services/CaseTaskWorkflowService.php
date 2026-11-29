@@ -305,6 +305,7 @@ class CaseTaskWorkflowService
                 }
             }
             $event = $approve ? 'task.submission_approved' : 'task.submission_rejected';
+            if ($approve) ApprovedDocumentExportService::request($document->id);
             if ($assignment) $authority->recordInternal($request->user(), $assignment, $approve);
             $manual = $submission->source_type === 'manual_upload';
             $this->audit->record($caseFile, $request,
@@ -425,7 +426,7 @@ class CaseTaskWorkflowService
         $safe = Str::of($original)->replaceMatches('~[\\/:*?"<>|\x00-\x1F]+~u', '-')
             ->squish()->trim(' .-')->limit(100, '');
 
-        return 'CASE-'.$caseFile->id.'_DOC-'.$document->id.'_v'.$version.'_'.($safe ?: 'submission');
+        return $caseFile->filenameReference().'_DOC-'.$document->id.'_v'.$version.'_'.($safe ?: 'submission');
     }
 
     private function loadTask(CaseTask $task): CaseTask

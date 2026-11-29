@@ -2,7 +2,7 @@ import NotificationBell from '../employee-room/NotificationBell'
 import { useEffect, useRef, useState } from 'react'
 import {
   BotMessageSquare, Code2, FileSpreadsheet, FolderKanban, Home, LogOut,
-  Menu, Settings, UsersRound, X, type LucideIcon,
+  Menu, Settings, UsersRound, History, X, type LucideIcon,
 } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -11,6 +11,7 @@ import LogoutConfirmationDialog from '../settings/LogoutConfirmationDialog'
 import SidebarUtilityPanel from './SidebarUtilityPanel'
 import { UserAvatar } from '../ui'
 import { getEmployeeAvatarImageUrl } from '../../utils/employeeAvatar'
+import { quickHistoryCopy } from '../../features/quick-history/copy'
 
 function SidebarItem({ path, name, icon: Icon, onSelect }: {
   path: string
@@ -67,7 +68,7 @@ function SidebarItem({ path, name, icon: Icon, onSelect }: {
 export default function Sidebar() {
   const { user, logout } = useAuth()
   const showNotificationBell = useLocation().pathname !== '/'
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const [isOpen, setIsOpen] = useState(false)
   const [isLogoutConfirmationOpen, setIsLogoutConfirmationOpen] = useState(false)
@@ -81,6 +82,7 @@ export default function Sidebar() {
     { path: '/', name: t('navigation.employeeRoom'), icon: Home },
     { path: '/organization', name: t('navigation.organization'), icon: UsersRound },
     { path: '/quests', name: t('navigation.businessQuest'), icon: FolderKanban },
+    { path: '/quick-history', name: (i18n.resolvedLanguage ?? i18n.language).startsWith('vi') ? quickHistoryCopy.vi.title : quickHistoryCopy.ja.title, icon: History },
     { path: '/visa-progress', name: t('navigation.visaProgress'), icon: FileSpreadsheet },
     { path: '/ai', name: t('navigation.aiEmployee'), icon: BotMessageSquare },
   ]

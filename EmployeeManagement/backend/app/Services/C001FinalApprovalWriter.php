@@ -102,6 +102,7 @@ final class C001FinalApprovalWriter
             $case->activities()->create(['created_by_employee_id' => $actor->employee_id, 'activity_type' => 'note',
                 'channel' => 'internal', 'title' => 'C-001を承認して完了', 'occurred_at' => $at,
                 'metadata' => [...$ids, ...$decisionMetadata, 'event' => 'c001.approved', 'history_kind' => 'system', 'actor_user_id' => $actor->id]]);
+            ApprovedDocumentExportService::request($document->id);
             return $receipt;
         });
     }

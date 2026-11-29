@@ -32,6 +32,7 @@ class CaseDocument extends Model
     public const COLLECTION_PRIORITIES = ['low', 'normal', 'high', 'critical'];
 
     protected $fillable = [
+        'document_code', 'description',
         'case_file_id', 'template_item_id', 'category', 'requirement_level', 'title', 'file_url',
         'version', 'status', 'due_at', 'received_at', 'expires_at', 'sort_order',
         'is_template_generated', 'created_by_employee_id', 'created_by_ai_name',

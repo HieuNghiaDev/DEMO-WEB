@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\RequiredDocumentFileReview;
 use Tests\Support\LegacyRbacFixtureSeeder as RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -49,7 +50,21 @@ class RequiredDocumentFileReviewTest extends TestCase
     {
         parent::setUp();
         $this->seed(RolePermissionSeeder::class);
-        Storage::fake('local');
+        // Shared fake storage may contain files owned/locked by another Windows runner.
+        // Isolate each test instead of relying on a best-effort cleanup of that shared disk.
+        $diskName = 'required-document-review-'.bin2hex(random_bytes(12));
+        $disk = Storage::fake($diskName, ['throw' => true]);
+        Storage::set('local', $disk);
+        $this->beforeApplicationDestroyed(function () use ($disk, $diskName): void {
+            $root = realpath($disk->path(''));
+            $parent = realpath(storage_path('framework/testing/disks'));
+            if ($root === false || $parent === false || $root !== $parent.DIRECTORY_SEPARATOR.$diskName) {
+                throw new \LogicException('Refusing to clean storage outside this test fixture.');
+            }
+            if (! (new Filesystem)->deleteDirectory($root)) {
+                throw new \RuntimeException('Unable to clean this test fixture storage.');
+            }
+        });
         $office = Office::create(['office_code' => 'RVW', 'name' => 'Review', 'status' => 'active']);
         foreach (['manager', 'employee', 'viewer'] as $index => $name) {
             $employee = Employee::create(['employee_code' => 'RVW-'.$index, 'full_name' => $name,
@@ -84,6 +99,10 @@ class RequiredDocumentFileReviewTest extends TestCase
 
     public function test_owner_upload_allowlist_rejects_unsupported_files_before_storage_or_task_mutation(): void
     {
+        $existingPath = 'case-received-documents/'.$this->case->id.'/existing-evidence.pdf';
+        $existingBytes = "%PDF-1.4\n% Existing synthetic evidence must survive rejected uploads\n%%EOF";
+        Storage::disk('local')->put($existingPath, $existingBytes);
+        $filesBefore = Storage::disk('local')->allFiles();
         $this->actingAs($this->employee, 'sanctum');
         foreach ([$this->url('/received-documents'), "/api/case-files/{$this->case->id}/case-tasks/{$this->task->id}/submissions"] as $url) {
             $this->post($url, ['storage_type'=>'upload','title'=>'Unsupported evidence',
@@ -92,7 +111,8 @@ class RequiredDocumentFileReviewTest extends TestCase
         }
         $this->assertDatabaseCount('received_documents',0);$this->assertDatabaseCount('case_task_submissions',0);
         $this->assertSame('in_progress',$this->task->fresh()->status);
-        $this->assertSame([],Storage::disk('local')->allFiles());
+        $this->assertSame($filesBefore, Storage::disk('local')->allFiles());
+        $this->assertSame($existingBytes, Storage::disk('local')->get($existingPath));
     }
 
     private function review(int $id, string $action, array $extra = []): TestResponse
@@ -293,7 +313,7 @@ class RequiredDocumentFileReviewTest extends TestCase
         $this->assertDatabaseHas('received_documents', ['id' => $first, 'reviewed_by' => $this->manager->id, 'review_reason' => 'ファイルが不鮮明']);
     }
 
-    public function test_generated_submission_stays_out_of_collected_file_review_but_existing_task_approval_works(): void
+    public function test_generated_submission_cannot_bypass_legal_finalization_through_collected_file_or_task_review(): void
     {
         $this->task->update(['status' => 'pending_review']);
         $submission = $this->task->submissions()->create([
@@ -303,9 +323,15 @@ class RequiredDocumentFileReviewTest extends TestCase
         ]);
         $this->actingAs($this->manager, 'sanctum')->getJson($this->url())->assertOk()
             ->assertJsonPath('document.file_review', null)->assertJsonPath('document.capabilities.can_review', false);
+        $before = [$this->task->fresh()->getAttributes(), $submission->fresh()->getAttributes(), $this->document->fresh()->getAttributes()];
+        $activitiesBefore = $this->case->activities()->count();
         $this->review($submission->id, 'confirm')->assertUnprocessable();
-        $this->postJson("/api/case-files/{$this->case->id}/case-tasks/{$this->task->id}/submissions/{$submission->id}/approve")
-            ->assertOk()->assertJsonPath('task.status', 'completed');
+        $endpoint = "/api/case-files/{$this->case->id}/case-tasks/{$this->task->id}/submissions/{$submission->id}";
+        $this->postJson($endpoint.'/approve')->assertForbidden();
+        $this->postJson($endpoint.'/reject', ['reason' => 'Synthetic internal review'])->assertForbidden();
+        $this->assertSame($before, [$this->task->fresh()->getAttributes(), $submission->fresh()->getAttributes(), $this->document->fresh()->getAttributes()]);
+        $this->assertSame($activitiesBefore, $this->case->activities()->count());
+        $this->assertDatabaseCount('approved_document_exports', 0);
     }
 
     public function test_drive_submission_can_be_reviewed_from_document_and_new_task_does_not_inherit_old_completion(): void

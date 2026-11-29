@@ -2,7 +2,11 @@ import api from '../../services/api'
 import type { BulkNecessityPayload, BulkNecessityResponse, CollectionDetail, CollectionListResponse, CollectionPatch, CollectionQuery, EmployeeOption, InitializationPreview, InitializationResponse } from './types'
 
 const collectionPath = (caseId: number) => `/case-files/${caseId}/document-collection`
+export type ManualDocumentPayload = { request_key: string; document_code: string; title: string; description: string | null }
 export const documentCollectionApi = {
+  async createManual(caseId: number, payload: ManualDocumentPayload) {
+    return (await api.post<{ document: { id: number; title: string } }>(collectionPath(caseId), payload)).data.document
+  },
   async preview(caseId: number, signal?: AbortSignal) {
     return (await api.get<InitializationPreview>(`${collectionPath(caseId)}/initialization-preview`, { signal })).data
   },

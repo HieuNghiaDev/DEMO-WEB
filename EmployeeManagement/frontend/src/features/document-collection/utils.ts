@@ -61,7 +61,7 @@ export function itemToRow(item: CollectionItem, now = Date.now()): CollectionRow
   // Display only: the API owns filtering/counts. This marker follows its documented overdue predicate.
   const overdue = !!item.response_deadline && new Date(item.response_deadline).getTime() < now && !['received', 'closed'].includes(item.collection_status)
   return {
-    id: String(item.id), code: item.document_type?.code ?? '—', title: item.document_type?.name_ja ?? item.title,
+    id: String(item.id), code: item.document_type?.code ?? item.document_code ?? '—', title: item.document_type?.name_ja ?? item.title,
     purposes: [...item.purposes].sort((a, b) => a.code.localeCompare(b.code)).map(p => ({ code: p.code, label: p.name_ja })),
     source: item.collection_source, target: item.target_person,
     period: item.target_period_from || item.target_period_to ? `${formatDate(item.target_period_from)} — ${formatDate(item.target_period_to)}` : item.target_scope,

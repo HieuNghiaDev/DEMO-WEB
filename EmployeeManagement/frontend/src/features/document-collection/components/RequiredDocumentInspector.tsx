@@ -96,7 +96,7 @@ export default function RequiredDocumentInspector({ caseId, itemId, refreshKey, 
     className={`dc-required-inspector ${dismiss.closing ? 'is-closing' : ''}`}
     backdropClassName={`dc-required-backdrop ${dismiss.closing ? 'is-closing' : ''}`}
     title={detail?.document_type?.name_ja ?? detail?.title ?? '必要資料'}
-    code={detail?.document_type?.code ?? '—'}
+    code={detail?.document_type?.code ?? detail?.document_code ?? '—'}
     subtitle={subtitle}
     headerAside={<RequiredWorkflowBadge status={status.key}/>}
     onClose={dismiss.close}
@@ -152,9 +152,9 @@ function OverviewTab({ detail, status, fileVersions, canUpdate, canManageTasks, 
 }) {
   const latestVersions = fileVersions.slice(0, 2)
   const hasFiles = latestVersions.length > 0 || detail.received_documents.length > 0
-  const creator = latestVersions[0]?.artifacts[0]?.uploaded_by ?? latestVersions[0]?.created_by
+  const creator = detail.created_by ? { id: detail.created_by.id, name: detail.created_by.display_name } : null
   return <div className="dc-required-drawer-stack">
-    <RequiredDocumentBasicInfo detail={detail} title={detail.document_type?.name_ja ?? detail.title} code={detail.document_type?.code ?? '—'} method={acquisitionLabel(detail)} status={status} creator={creator} assigneeImage={linkedTask?.assigned_employee?.id === detail.active_task?.assigned_employee?.id ? linkedTask?.assigned_employee?.avatar_path : undefined} onChangeNecessity={canUpdate ? onChangeNecessity : undefined} onEditTask={canManageTasks ? (detail.active_task ? onManageTask : onCreateTask) : undefined} onEditAcquisition={onEditAcquisition} onChangeCollection={canUpdate && !detail.latest_task_submission && !detail.file_review ? onChangeCollection : undefined} onChangeFulfillment={canUpdate && !detail.latest_task_submission && !detail.file_review ? onChangeFulfillment : undefined}/>
+    <RequiredDocumentBasicInfo detail={detail} title={detail.document_type?.name_ja ?? detail.title} code={detail.document_type?.code ?? detail.document_code ?? '—'} method={acquisitionLabel(detail)} status={status} creator={creator} assigneeImage={linkedTask?.assigned_employee?.id === detail.active_task?.assigned_employee?.id ? linkedTask?.assigned_employee?.avatar_path : undefined} onChangeNecessity={canUpdate ? onChangeNecessity : undefined} onEditTask={canManageTasks ? (detail.active_task ? onManageTask : onCreateTask) : undefined} onEditAcquisition={onEditAcquisition} onChangeCollection={canUpdate && !detail.latest_task_submission && !detail.file_review ? onChangeCollection : undefined} onChangeFulfillment={canUpdate && !detail.latest_task_submission && !detail.file_review ? onChangeFulfillment : undefined}/>
 
     <section className="dc-required-drawer-card is-files dc-compact-files">
       <DocumentFilesHeader count={fileVersions.length + detail.received_documents.length}>{detail?.capabilities?.can_upload && <ReceivedDocumentRegistration caseId={caseId} itemId={itemId} canUpdate={detail?.capabilities?.can_upload === true} documentName={detail.document_type?.name_ja ?? detail.title} triggerLabel="アップロード" triggerClassName="dc-primary" onRegistered={onRegistered}/>}</DocumentFilesHeader>

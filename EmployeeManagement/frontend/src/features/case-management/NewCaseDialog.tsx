@@ -1,16 +1,15 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { Briefcase, Calendar, Car, CheckCircle2, ChevronRight, FilePlus, FileText, FolderOpen, Mail, MapPin, NotebookPen, Phone, Search, User, UserRound, Users, X } from 'lucide-react'
+import { Calendar, CheckCircle2, ChevronRight, FilePlus, FolderOpen, Mail, MapPin, NotebookPen, Phone, Search, User, UserRound, Users, X } from 'lucide-react'
 import { caseApi, caseError, type CaseDelegationCandidate, type CaseTaskDelegation } from './api'
 import CaseTaskDelegationFields from './CaseTaskDelegationFields'
 import { caseTaskDelegationPermissions, selectedCaseDelegations } from './caseTaskDelegation'
-import { classificationError, caseTypeOptions, generatedCaseTitle, newClientDraft, newDraft, validateClient } from './helpers'
+import { classificationError, caseTypeOptions, caseTitlePreview, registrationCaseTypes, newClientDraft, newDraft, validateClient } from './helpers'
 import type { CaseClassification, CaseClient, CaseDraft, CaseEmployee, CaseFieldErrors, CaseTypeOption, CaseViewer, ClientDraft } from './types'
 import CaseClassificationField from './CaseClassificationField'
 import { ButtonSpinner, SectionSkeleton } from '../../components/loading'
 import './newCaseDialog.css'
 
 type Props = { user: CaseViewer; onClose: () => void; onCreated: (id: number) => void }
-const canonicalNames = new Set(['労災', '交通事故'])
 const id = (field: string) => `new-case-${field}`
 const normalizeBirthDate = (value: string): string | null => {
   const match = value.trim().match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/)
@@ -20,10 +19,6 @@ const normalizeBirthDate = (value: string): string | null => {
   return date.getUTCFullYear() === Number(year) && date.getUTCMonth() + 1 === Number(month) && date.getUTCDate() === Number(day)
     ? `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}` : null
 }
-
-// Icon map for case type cards
-const caseTypeIcon = (name: string) =>
-  name === '労災' ? <Briefcase size={20} /> : name === '交通事故' ? <Car size={20} /> : <FileText size={20} />
 
 export default function NewCaseDialog({ user, onClose, onCreated }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -75,7 +70,7 @@ export default function NewCaseDialog({ user, onClose, onCreated }: Props) {
   }, [canLoadDelegations])
 
   const options = useMemo(() => caseTypeOptions(types), [types])
-  const quickTypes = useMemo(() => options.filter(option => !option.parent_id && canonicalNames.has(option.name)), [options])
+  const quickTypes = useMemo(() => registrationCaseTypes(types), [types])
   const selectedType = options.find(option => String(option.id) === draft.case_type_id)
   const suggestions = useMemo(() => {
     const needle = deferredQuery.trim().toLowerCase()
@@ -85,7 +80,8 @@ export default function NewCaseDialog({ user, onClose, onCreated }: Props) {
   const matchingEmployees = useMemo(() => employees.filter(employee => `${employee.full_name} ${employee.full_name_kana ?? ''} ${employee.department?.name ?? ''}`.toLowerCase().includes(employeeQuery.trim().toLowerCase())), [employees, employeeQuery])
   const selectedEmployee = employees.find(employee => String(employee.id) === draft.assigned_employee_id)
   const clientName = selectedClient?.name ?? clientDraft.name
-  const title = generatedCaseTitle(clientName, selectedType?.name ?? '')
+  const selectedPrefix = quickTypes.find(type => String(type.id) === draft.case_type_id)?.prefix
+  const title = caseTitlePreview(clientName, selectedPrefix)
   const activeDelegations = selectedCaseDelegations(delegations)
 
   const changeClient = <K extends keyof ClientDraft>(key: K, value: ClientDraft[K]) => {
@@ -303,15 +299,16 @@ export default function NewCaseDialog({ user, onClose, onCreated }: Props) {
                       className={`cm-ncf-type-card${draft.case_type_id === String(type.id) ? ' is-selected' : ''}`}
                       aria-pressed={draft.case_type_id === String(type.id)}
                       onClick={() => changeCase('case_type_id', String(type.id))}>
-                      <span className="cm-ncf-type-icon">{caseTypeIcon(type.name)}</span>
+                      <span className="cm-ncf-type-icon cm-ncf-type-code" aria-hidden="true">{type.prefix}</span>
                       <span className="cm-ncf-type-name">{type.name}</span>
-                      <span className="cm-ncf-type-sub">{type.name === '労災' ? '労働・通勤事故' : '交通事故案件'}</span>
+                      <span className="cm-ncf-type-sub">{type.prefix}-001, {type.prefix}-002, …</span>
                       {draft.case_type_id === String(type.id) && <span className="cm-ncf-type-check"><CheckCircle2 size={15}/></span>}
                     </button>
                   ))}
                 </div>
                 {quickTypes.length === 0 && <p role="alert" className="cm-field-error">利用できる事件類型を取得できませんでした。</p>}
                 {errorFor('case_type_id')}
+                <p className="cm-ncf-assignee-hint">種類ごとに自動採番します。番号と依頼者名は登録時に確定します。</p>
               </div>
 
               {/* 担当者 selector */}
@@ -391,14 +388,14 @@ export default function NewCaseDialog({ user, onClose, onCreated }: Props) {
     )}
 
     {reviewing && (
-      <ReviewDialog client={selectedClient} clientDraft={clientDraft} birthDate={dob.trim() ? normalizeBirthDate(dob) : null} type={selectedType} employee={selectedEmployee} summary={draft.summary}
+      <ReviewDialog displayTitle={title} client={selectedClient} clientDraft={clientDraft} birthDate={dob.trim() ? normalizeBirthDate(dob) : null} type={selectedType} employee={selectedEmployee} summary={draft.summary}
         delegationRows={activeDelegations.map(row => [delegationCandidates?.find(candidate => candidate.user_id === row.user_id)?.name ?? '', caseTaskDelegationPermissions.filter(([key]) => row[key]).map(([, label]) => label).join('、')])}
         onBack={() => setReviewing(false)} onConfirm={() => void confirmCreate()} saving={saving}/>
     )}
   </dialog>
 }
 
-function ReviewDialog({ client, clientDraft, birthDate, type, employee, summary, delegationRows, onBack, onConfirm, saving }: { client: CaseClient | null; clientDraft: ClientDraft; birthDate: string | null; type?: CaseTypeOption; employee?: CaseEmployee; summary: string; delegationRows: string[][]; onBack: () => void; onConfirm: () => void; saving: boolean }) {
+function ReviewDialog({ displayTitle, client, clientDraft, birthDate, type, employee, summary, delegationRows, onBack, onConfirm, saving }: { displayTitle: string; client: CaseClient | null; clientDraft: ClientDraft; birthDate: string | null; type?: CaseTypeOption; employee?: CaseEmployee; summary: string; delegationRows: string[][]; onBack: () => void; onConfirm: () => void; saving: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { const element = dialog.current; element?.showModal(); return () => { if (element?.open) element.close() } }, [])
   const source = client ?? clientDraft
@@ -418,6 +415,7 @@ function ReviewDialog({ client, clientDraft, birthDate, type, employee, summary,
       </div>
     </header>
     <div className="cm-review-body cm-ncf-review-body"><ReviewBlock title="依頼者" rows={[[client ? '依頼者種別' : '登録方法', client ? '既存の依頼者' : '新規依頼者として登録'], ['氏名 / 組織名', source.name], ...(source.name_kana ? [['フリガナ', source.name_kana]] : []), ...(birthDate && !client ? [['生年月日', birthDate]] : []), ['区分', source.client_type === 'corporate' ? '組織' : '個人'], ...contact]}/><ReviewBlock title="案件" rows={[["案件区分", "通常案件"], ["事件類型", type?.name ?? ''], ['担当者', employee?.full_name ?? '未割当'], ...(summary.trim() ? [['案件メモ', summary.trim()]] : [])]}/>
+      <ReviewBlock title="登録後の表示" rows={[["表示名", displayTitle], ["採番", "番号は登録時に確定します。"]]}/>
       {delegationRows.length > 0 && <ReviewBlock title="案件内の委任権限" rows={delegationRows}/>}
     </div>
     <footer className="cm-ncf-footer"><button type="button" className="cm-ncf-cancel-btn dc-button" disabled={saving} onClick={onBack}>修正する</button><button type="button" className="cm-ncf-submit-btn dc-button dc-primary" disabled={saving} onClick={onConfirm}>{saving && <ButtonSpinner size={14} />}{saving ? '作成中…' : 'この内容で案件を作成'}</button></footer>

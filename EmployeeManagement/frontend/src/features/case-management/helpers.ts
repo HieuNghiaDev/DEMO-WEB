@@ -24,6 +24,23 @@ export function generatedCaseTitle(clientName: string, typeName: string): string
   const client = Array.from(clientName.trim()).slice(0, 255 - Array.from(type).length - 3).join('')
   return `${client} / ${type}`
 }
+export const registrationCategories = [
+  { prefix: 'H', name: '法テラス' }, { prefix: 'R', name: '労災' }, { prefix: 'KT', name: '交通事故' },
+  { prefix: 'M', name: '民事' }, { prefix: 'K', name: '刑事' }, { prefix: 'Z', name: '在留申請' },
+  { prefix: 'T', name: '通訳' }, { prefix: 'KK', name: '解雇' },
+] as const
+export function registrationCaseTypes(types: CaseTypeOption[]) {
+  const roots = types.filter(type => !type.parent_id)
+  return registrationCategories.flatMap(category => {
+    const type = roots.find(type => type.reference_prefix === category.prefix || type.name === category.name)
+    return type ? [{ ...type, prefix: category.prefix }] : []
+  })
+}
+export function caseTitlePreview(clientName: string, prefix?: string) {
+  if (!clientName.trim() || !prefix) return ''
+  // A preview must never reserve or predict a number before the create transaction.
+  return `${prefix}-… ${Array.from(clientName.trim()).slice(0, 248).join('')}`
+}
 export function caseDraft(item: EditableCase): CaseDraft {
   return { ...newDraft(), client_id: String(item.client.id), title: item.title, case_type_id: String(item.case_type_id ?? ''), case_type_other: item.case_type_other ?? '', status: item.status, priority: item.priority ?? 'normal', summary: item.summary ?? '', assigned_employee_id: String(item.assigned_employee_id ?? item.assigned_employee?.id ?? ''), department_id: String(item.department_id ?? item.department?.id ?? ''), opened_at: dateValue(item.opened_at), target_completion_at: dateValue(item.target_completion_at) }
 }

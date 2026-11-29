@@ -128,6 +128,9 @@ export type C001State = {
 }
 
 export interface CollectionItem {
+  document_code?: string | null
+  description?: string | null
+  created_by?: EmployeeOption | null
   capabilities?: DocumentActionCapabilities
   file_review?: FileReview | null
   id: number
@@ -182,6 +185,9 @@ export interface ReceivedDocument {
   relationship_type: string
 }
 export interface CollectionDetail {
+  document_code?: string | null
+  description?: string | null
+  created_by?: EmployeeOption | null
   capabilities?: DocumentActionCapabilities
   file_review?: FileReview | null
   task_submissions?: TaskSubmission[]

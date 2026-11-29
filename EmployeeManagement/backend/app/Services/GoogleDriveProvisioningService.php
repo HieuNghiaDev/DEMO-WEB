@@ -91,11 +91,29 @@ class GoogleDriveProvisioningService
     {
         $caseFolder = $this->provisionCase($caseFile);
         $this->provisionGeneratedDocuments($caseFile);
+        $this->provisionApprovedDocuments($caseFile);
         if (CaseHistoryAttachments::supports($caseFile) && $this->drive->canWriteHistoryAttachments()) {
             $this->provisionHistoryAttachments($caseFile);
         }
 
         return $caseFolder;
+    }
+
+    public function approvedDocumentsState(CaseFile $caseFile): array
+    {
+        return $this->state('case_file', $caseFile->id, 'approved_documents_folder');
+    }
+
+    public function provisionApprovedDocuments(CaseFile $caseFile): ExternalStorageLocation
+    {
+        if ($existing = $this->location('case_file', $caseFile->id, 'approved_documents_folder')) return $existing;
+        return \Illuminate\Support\Facades\Cache::lock('drive.approved-folder.'.$caseFile->id, 180)->block(5, function () use ($caseFile) {
+            if ($existing = $this->location('case_file', $caseFile->id, 'approved_documents_folder')) return $existing;
+            $name = '確認済み資料';
+            $folder = $this->drive->ensureFolder($this->provisionCase($caseFile)->external_folder_id,
+                $name, 'case_file:'.$caseFile->id.':approved_documents');
+            return $this->persist('case_file', $caseFile->id, 'approved_documents_folder', $folder, $name);
+        });
     }
 
     public function provisionHistoryAttachments(CaseFile $caseFile): ExternalStorageLocation

@@ -19,6 +19,7 @@ import { MFA_BACKUP_CODES_PATH } from './utils/authNavigation';
 import EmployeeRoom from "./pages/EmployeeRoom";
 import OrganizationDesign from "./pages/OrganizationDesign";
 import BusinessQuest from "./pages/BusinessQuest";
+import QuickHistoryPage from './features/quick-history/QuickHistoryPage';
 import VisaProgress from "./pages/VisaProgress";
 import AIEmployees from "./pages/AI";
 import ApprovalRoom from "./pages/ApprovalRoom";
@@ -49,6 +50,7 @@ function App() {
                 element={<OrganizationDesign />}
               />
               <Route path="/quests/*" element={<BusinessQuest />} />
+              <Route path="/quick-history" element={<QuickHistoryPage />} />
               <Route path="/visa-progress" element={<VisaProgress />} />
               <Route path="/ai" element={<AIEmployees />} />
               <Route path="/approvals" element={<ApprovalRoom />} />

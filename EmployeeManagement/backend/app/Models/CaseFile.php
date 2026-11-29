@@ -24,7 +24,15 @@ class CaseFile extends Model
 
     protected function casts(): array
     {
-        return ['opened_at' => 'date', 'target_completion_at' => 'date', 'occurred_at' => 'datetime', 'is_confidential' => 'boolean'];
+        return ['opened_at' => 'date', 'target_completion_at' => 'date', 'occurred_at' => 'datetime', 'is_confidential' => 'boolean', 'document_match_profile' => 'array'];
+    }
+
+    /** Public case code for new filenames; internal IDs remain storage identities. */
+    public function filenameReference(): string
+    {
+        $reference = trim(preg_replace('/[^\p{L}\p{N}_-]+/u', '-', (string) $this->reference_number) ?? '', '-_');
+
+        return $reference !== '' ? mb_substr($reference, 0, 64) : 'CASE-'.$this->id;
     }
 
     /** Runtime confidential content scope; explicit RAM rehearsal additionally restricts normal cases. */

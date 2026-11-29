@@ -4,7 +4,7 @@ import type { ApiCaseFile } from '../../pages/business-quest/types'
 import type { CaseClient, CaseEmployee, CaseFieldErrors, CaseTypeOption, ClientDraft, ClientEmployment, EditableCase } from './types'
 
 export type CaseDelegationCandidate = { user_id: number; name: string }
-export type CaseTaskDelegation = { user_id: number; create_tasks: boolean; review_tasks: boolean; edit_overview: boolean }
+export type CaseTaskDelegation = { user_id: number; create_tasks: boolean; review_tasks: boolean; edit_overview: boolean; add_documents?: boolean }
 type CaseDelegationSettings = { candidates: CaseDelegationCandidate[]; task_delegations: CaseTaskDelegation[]; revision: string }
 
 export const caseApi = {

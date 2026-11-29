@@ -208,6 +208,95 @@ class GoogleDriveService
         }
     }
 
+    /** Publish a snapshot, then trash only superseded copies owned by this projection. Originals are immutable. */
+    public function publishApprovedCopy(string $folder, string $marker, string $key, string $filename,
+        ?string $sourceId, ?string $bytes = null, ?string $mime = null): string
+    {
+        if (! $this->writeConfigured() || ! preg_match('/^[a-f0-9]{64}$/D', $marker)
+            || ! preg_match('/^[a-f0-9]{64}$/D', $key)) throw new GeneratedDocumentDriveException('確認済み資料の保存は利用できません。');
+        $this->assertWritableFolder($folder);
+        $copies = $this->approvedCopies($folder, $marker);
+        $current = array_values(array_filter($copies, fn ($file) => ($file['appProperties']['themis_approved_source'] ?? '') === $key));
+        // A provider timeout/cache loss can leave duplicates. Reconcile only our tagged copies.
+        usort($current, fn ($a, $b) => strcmp($a['id'] ?? '', $b['id'] ?? ''));
+        $id = $current ? $this->validFileId($current[0]['id'] ?? null) : null;
+        if ($id === null) {
+            $attempt = 'approved_drive.attempt.'.$marker.'.'.$key;
+            if (Cache::has($attempt)) throw new GeneratedDocumentDriveException('前回の保存結果を確認中です。');
+            $metadata = ['name' => $filename, 'parents' => [$folder],
+                'appProperties' => ['themis_approved_document' => $marker, 'themis_approved_source' => $key]];
+            if ($bytes === null) {
+                $this->validFileId($sourceId);
+                Cache::forever($attempt, true);
+                $response = $this->writeRequest()->post($this->fileUrl($sourceId).'/copy?supportsAllDrives=true&fields=id', $metadata);
+            } else {
+                if (! is_string($mime) || ! preg_match('~^[\w.+-]+/[\w.+-]+$~D', $mime)) throw new GeneratedDocumentDriveException('ファイル形式が不正です。');
+                $boundary = 'themis_'.bin2hex(random_bytes(16));
+                $json = json_encode([...$metadata, 'mimeType' => $mime], JSON_THROW_ON_ERROR);
+                $body = "--{$boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{$json}\r\n"
+                    ."--{$boundary}\r\nContent-Type: {$mime}\r\n\r\n{$bytes}\r\n--{$boundary}--\r\n";
+                Cache::forever($attempt, true);
+                $response = $this->writeRequest()->timeout(35)->withBody($body, 'multipart/related; boundary='.$boundary)
+                    ->post('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id');
+            }
+            if (! $response->successful()) {
+                if (in_array($response->status(), [400, 401, 403, 404], true)) Cache::forget($attempt);
+                throw new GeneratedDocumentDriveException('確認済み資料の保存に失敗しました。');
+            }
+            $id = $this->validFileId($response->json('id'));
+        }
+        // Verify the destination before changing any prior snapshot, including a timeout retry.
+        $this->assertApprovedCopy($id, $folder, $marker, $key, $sourceId);
+        foreach ($copies as $copy) {
+            $oldId = $this->validFileId($copy['id'] ?? null);
+            if ($oldId === $id) continue;
+            $this->assertApprovedCopy($oldId, $folder, $marker, null, $sourceId);
+            $removed = $this->writeRequest()->patch($this->fileUrl($oldId).'?supportsAllDrives=true&fields=id,trashed', ['trashed' => true]);
+            if (! $removed->successful() || $removed->json('trashed') !== true) throw new GeneratedDocumentDriveException('旧版の整理を再試行してください。');
+        }
+        return $id;
+    }
+
+    private function approvedCopies(string $folder, string $marker): array
+    {
+        $files = [];
+        $page = null;
+        $seen = [];
+        do {
+            $response = $this->writeRequest()->get('https://www.googleapis.com/drive/v3/files', array_filter([
+                'q' => "'{$folder}' in parents and trashed = false and appProperties has { key='themis_approved_document' and value='{$marker}' }",
+                'fields' => 'nextPageToken,incompleteSearch,files(id,appProperties)', 'pageSize' => 100, 'pageToken' => $page,
+                'supportsAllDrives' => 'true', 'includeItemsFromAllDrives' => 'true',
+            ], fn ($v) => $v !== null));
+            if (! $response->successful() || $response->json('incompleteSearch') === true || ! is_array($response->json('files'))) {
+                throw new GeneratedDocumentDriveException('確認済み資料を検索できませんでした。');
+            }
+            $files = [...$files, ...$response->json('files')];
+            $page = $response->json('nextPageToken');
+            if (count($files) > 1000 || count($seen) > 10 || ($page !== null && (! is_string($page) || isset($seen[$page])))) {
+                throw new GeneratedDocumentDriveException('保存済み資料の確認が必要です。');
+            }
+            if ($page) $seen[$page] = true;
+        } while ($page);
+        return $files;
+    }
+
+    private function assertApprovedCopy(string $id, string $folder, string $marker, ?string $key, ?string $sourceId): void
+    {
+        if ($id === $sourceId) throw new GeneratedDocumentDriveException('元ファイルは変更できません。');
+        $file = $this->writeRequest()->get($this->fileUrl($id), ['supportsAllDrives' => 'true',
+            'fields' => 'id,parents,appProperties,trashed,mimeType']);
+        if (! $file->successful() || $file->json('id') !== $id || $file->json('trashed') === true
+            || ! is_string($file->json('mimeType'))
+            || $file->json('mimeType') === 'application/vnd.google-apps.folder'
+            || $file->json('mimeType') === 'application/vnd.google-apps.shortcut'
+            || ! in_array($folder, $file->json('parents') ?? [], true)
+            || $file->json('appProperties.themis_approved_document') !== $marker
+            || ($key !== null && $file->json('appProperties.themis_approved_source') !== $key)) {
+            throw new GeneratedDocumentDriveException('確認済み資料の保存先を検証できませんでした。');
+        }
+    }
+
     public function canWriteHistoryAttachments(): bool
     {
         return $this->writeConfigured();

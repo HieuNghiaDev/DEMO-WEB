@@ -55,7 +55,7 @@ class GeneratedDocumentStorageService
                     throw new GeneratedDocumentDriveException('Google Driveへの保存は現在利用できません。');
                 }
                 $bytes = $this->pdf->render($instance);
-                $filename = $this->pdf->filename($instance, $caseFile->id);
+                $filename = $this->pdf->filename($instance, $caseFile);
                 $key = hash('sha256', config('app.key').'|'.$instance->id.'|'.$instance->approved_at?->toISOString());
                 $folder = $this->folders->provisionGeneratedDocuments($caseFile);
                 $remote = $this->drive->storeGeneratedPdf($bytes, $filename, $folder->external_folder_id, $key);
@@ -63,6 +63,7 @@ class GeneratedDocumentStorageService
                 $artifact = $instance->artifacts()->create($remote + [
                     'artifact_type' => 'pdf', 'storage_provider' => 'google_drive', 'uploaded_by' => $actorId,
                 ]);
+                ApprovedDocumentExportService::request($item->id);
 
                 return ['available' => false, 'artifact' => $this->artifactPayload($artifact)];
             });

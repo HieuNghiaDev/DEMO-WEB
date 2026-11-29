@@ -8,6 +8,7 @@ use App\Models\CaseType;
 use App\Models\Client;
 use App\Models\ClientEmployment;
 use App\Services\CaseOperationalAccess;
+use App\Services\CaseReferenceNumber;
 use App\Services\CaseWorkspaceAuditService;
 use App\Services\GoogleDriveProvisioningService;
 use Illuminate\Http\JsonResponse;
@@ -63,6 +64,7 @@ class CaseFileController extends Controller
             }
 
             $client = Client::query()->findOrFail($data['client_id']);
+            app(CaseReferenceNumber::class)->apply($data, $client);
             if ($employments !== []) {
                 $client->employments()->createMany(array_map(function (array $employment): array {
                     $employment['is_current'] = (bool) $employment['is_current'];
@@ -220,6 +222,7 @@ class CaseFileController extends Controller
             ...($partial ? ['task_delegations' => ['prohibited']] : CaseOperationalAccess::rules()),
             'classification' => [$partial ? 'prohibited' : 'required', 'string', Rule::in(['normal', 'confidential'])],
             'is_confidential' => ['prohibited'],
+            'reference_number' => ['prohibited'],
             'title' => [$partial ? 'sometimes' : 'required', 'string', 'max:255'],
             'case_type' => [$partial ? 'sometimes' : 'prohibited'],
             'case_type_id' => [$partial ? 'sometimes' : 'required', 'integer', Rule::exists('case_types', 'id')->where('is_active', true)],

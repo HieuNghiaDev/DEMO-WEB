@@ -16,7 +16,7 @@ class CaseTypeController extends Controller
                 ->with(['parent:id,name', 'children' => fn ($query) => $query->where('is_active', true)->select(['id', 'parent_id', 'name', 'name_kana', 'description', 'sort_order'])])
                 ->orderBy('sort_order')
                 ->orderBy('name')
-                ->get(['id', 'parent_id', 'name', 'name_kana', 'description', 'sort_order']),
+                ->get(['id', 'parent_id', 'name', 'name_kana', 'description', 'sort_order', 'reference_prefix']),
         ]);
     }
 }

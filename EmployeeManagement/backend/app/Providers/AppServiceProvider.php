@@ -67,6 +67,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        \Illuminate\Support\Facades\RateLimiter::for('case-pattern-gemini', fn (\Illuminate\Http\Request $request) =>
+            \Illuminate\Cache\RateLimiting\Limit::perMinute(6)->by('case-pattern-gemini|'.$request->user()?->id));
         foreach (['mfa-enroll-start', 'mfa-enroll-confirm', 'mfa-login', 'mfa-step-up', 'mfa-codes', 'mfa-device', 'password-change', 'password-reset'] as $limiter) {
             \Illuminate\Support\Facades\RateLimiter::for($limiter, fn (\Illuminate\Http\Request $request) =>
                 \Illuminate\Cache\RateLimiting\Limit::perMinute(5)->by($limiter.'|'.$request->ip().'|'.$request->user()?->id));

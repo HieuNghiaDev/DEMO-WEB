@@ -18,6 +18,23 @@ Artisan::command('inspire', function () {
 Schedule::call(fn () => app(\App\Services\CaseHistoryUploadStaging::class)->purgeExpired())
     ->name('case-history-upload-cleanup')->hourly()->withoutOverlapping();
 
+Artisan::command('drive:sync-approved {--case= : Queue all documents of this case} {--pending : Recover pending/failed exports}', function () {
+    if (! Schema::hasColumn('approved_document_exports', 'revision')) { $this->error('Approved export migrations are required.'); return 1; }
+    if ($caseId = $this->option('case')) {
+        $case = \App\Models\CaseFile::findOrFail($caseId);
+        foreach ($case->documents()->pluck('id') as $id) \App\Services\ApprovedDocumentExportService::request($id);
+    } elseif ($this->option('pending')) {
+        \Illuminate\Support\Facades\DB::table('approved_document_exports')->whereIn('status', ['pending', 'failed'])
+            ->where('updated_at', '<=', now()->subMinutes(15))->orderBy('id')->chunkById(100, function ($rows) {
+                foreach ($rows as $row) \App\Services\ApprovedDocumentExportService::request($row->case_document_id);
+            });
+    } else { $this->error('Specify --case or --pending.'); return 1; }
+    $this->info('Approved exports queued; approval states and original files are unchanged.');
+    return 0;
+})->purpose('Synchronize the approved-only Drive projection without changing approvals');
+
+Schedule::command('drive:sync-approved --pending')->everyFifteenMinutes()->withoutOverlapping();
+
 Artisan::command('themis:user-password {login_id} {--activate : Reactivate the account after resetting its password}', function () {
     $denied = 'Generic account recovery is unavailable. Use the approved recovery procedure.';
     $eligible = static function (User $subject): bool {

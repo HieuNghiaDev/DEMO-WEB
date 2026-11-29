@@ -43,9 +43,9 @@ class CleanV2Test extends TestCase
         $this->assertSame($caseTypes, DB::table('case_types')->orderBy('id')->get(['id', 'name', 'parent_id', 'sort_order', 'is_active'])->toJson());
         $this->assertDatabaseCount('document_types', 78);
         $this->assertDatabaseCount('document_purposes', 11);
-        $this->assertDatabaseCount('case_type_document_rules', 103);
+        $this->assertDatabaseCount('case_type_document_rules', 571);
         $this->assertSame(78, DB::table('document_types')->distinct()->count('code'));
-        $this->assertDatabaseCount('case_types', 28);
+        $this->assertDatabaseCount('case_types', 34);
         $this->assertDatabaseMissing('case_types', ['name' => '労災事故']);
         $this->assertFalse(CaseType::where('name', '継続技能')->sole()->is_active);
         foreach (['clients', 'case_files', 'case_documents', 'received_documents', 'case_tasks', 'case_deadlines',

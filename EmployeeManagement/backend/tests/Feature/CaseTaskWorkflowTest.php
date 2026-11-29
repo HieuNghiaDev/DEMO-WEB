@@ -21,6 +21,7 @@ use Tests\Support\LegacyRbacFixtureSeeder as RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class CaseTaskWorkflowTest extends TestCase
@@ -561,9 +562,20 @@ class CaseTaskWorkflowTest extends TestCase
         $this->assertDatabaseCount('case_task_submissions', 0);
     }
 
-    public function test_real_pdf_upload_is_shared_by_task_and_required_document_responses(): void
+    #[TestWith(['H-001'])]
+    #[TestWith(['R-001'])]
+    #[TestWith(['KT-001'])]
+    #[TestWith(['M-001'])]
+    #[TestWith(['K-001'])]
+    #[TestWith(['Z-001'])]
+    #[TestWith(['T-001'])]
+    #[TestWith(['KK-001'])]
+    #[TestWith(['CASE-000049'])]
+    #[TestWith([null])]
+    public function test_real_pdf_upload_is_shared_by_task_and_required_document_responses(?string $reference): void
     {
         [, $case, $employees] = $this->fixture('level_4');
+        $case->update(['reference_number' => $reference]);
         $employee = $this->userForEmployee($employees[1], 'level_2');
         $document = $this->document($case, '提出資料', 'required');
         $task = CaseTask::create([
@@ -571,13 +583,14 @@ class CaseTaskWorkflowTest extends TestCase
             'assigned_employee_id' => $employees[1]->id, 'title' => $document->title, 'status' => 'in_progress',
         ]);
         $bytes = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF";
+        $expectedFilename = ($reference ?? 'CASE-'.$case->id).'_DOC-'.$document->id.'_v1_actual.pdf';
         $folder = (new ExternalStorageLocation)->forceFill(['external_folder_id' => 'drive-folder']);
         $this->mock(GoogleDriveProvisioningService::class)->shouldReceive('provisionGeneratedDocuments')->once()->andReturn($folder);
         $this->mock(GoogleDriveService::class)->shouldReceive('storeTaskSubmission')->once()
             ->withArgs(fn ($contents, $filename, $mime, $folderId, $key) => $contents === $bytes
-                && str_ends_with($filename, '.pdf') && $mime === 'application/pdf' && $folderId === 'drive-folder' && is_string($key))
+                && $filename === $expectedFilename && $mime === 'application/pdf' && $folderId === 'drive-folder' && is_string($key))
             ->andReturn(['external_file_id' => 'pdf-upload', 'external_url' => 'https://drive.google.com/file/d/pdf-upload/view',
-                'filename' => 'submitted_v1.pdf', 'mime_type' => 'application/pdf', 'checksum' => hash('sha256', $bytes)]);
+                'filename' => $expectedFilename, 'mime_type' => 'application/pdf', 'checksum' => hash('sha256', $bytes)]);
         $response = $this->actingAs($employee, 'sanctum')->post(
             "/api/case-files/{$case->id}/case-tasks/{$task->id}/submissions",
             ['file' => UploadedFile::fake()->createWithContent('actual.pdf', $bytes)], ['Accept' => 'application/json'],
@@ -588,7 +601,7 @@ class CaseTaskWorkflowTest extends TestCase
             ->assertJsonPath('case_file.case_tasks.0.submissions.0.id', $id);
         $this->getJson("/api/case-files/{$case->id}/document-collection/{$document->id}")->assertOk()
             ->assertJsonPath('document.latest_task_submission.id', $id)
-            ->assertJsonPath('document.latest_task_submission.filename', 'submitted_v1.pdf')
+            ->assertJsonPath('document.latest_task_submission.filename', $expectedFilename)
             ->assertJsonPath('document.workflow_state.code', 'pending_review');
     }
 

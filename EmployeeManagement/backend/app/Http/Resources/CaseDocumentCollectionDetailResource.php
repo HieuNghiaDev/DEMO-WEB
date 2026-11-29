@@ -12,6 +12,7 @@ class CaseDocumentCollectionDetailResource extends CaseDocumentCollectionResourc
 
         return [
             'id' => $item['id'], 'title' => $item['title'],
+            'document_code' => $item['document_code'], 'description' => $item['description'], 'created_by' => $item['created_by'],
             'document_type' => $item['document_type'] === null ? null : $item['document_type'] + [
                 'description' => $this->documentType->description,
             ],

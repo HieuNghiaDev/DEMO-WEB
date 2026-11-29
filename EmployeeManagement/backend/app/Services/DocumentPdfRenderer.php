@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\CaseGeneratedDocument;
+use App\Models\CaseFile;
 use Illuminate\Validation\ValidationException;
 use Mpdf\Mpdf;
 use Mpdf\Output\Destination;
@@ -36,12 +37,12 @@ class DocumentPdfRenderer
         return $pdf->Output('', Destination::STRING_RETURN);
     }
 
-    public function filename(CaseGeneratedDocument $document, int $caseId): string
+    public function filename(CaseGeneratedDocument $document, CaseFile $caseFile): string
     {
         $document->loadMissing('template.documentType');
         $field = collect($document->template->field_schema)->firstWhere('source', 'client.name');
         $client = $field ? ($document->approved_data[$field['key']] ?? '') : '';
-        $parts = [$document->template->documentType->code ?: 'document', 'v'.$document->version, $document->template->documentType->name_ja ?: '文書', 'case-'.$caseId, $client ?: 'client'];
+        $parts = [$document->template->documentType->code ?: 'document', 'v'.$document->version, $document->template->documentType->name_ja ?: '文書', $caseFile->filenameReference(), $client ?: 'client'];
 
         return implode('_', array_map(function ($part) {
             $safe = preg_replace('/[\p{C}<>:"\/\\\\|?*%]+/u', '_', (string) $part);

@@ -28,6 +28,7 @@ use Throwable;
 class CaseDocumentCollectionController extends Controller
 {
     private const RELATIONS = [
+        'createdByEmployee',
         'documentType:id,code,name_ja,description,handling_type',
         'documentType.activeGenerationTemplates:id,document_type_id',
         'documentType.activeSourceFiles:id,document_type_id,source_version,source_kind,mime_type',
@@ -456,7 +457,9 @@ class CaseDocumentCollectionController extends Controller
             $query->where(fn ($q) => $q->whereHas('documentType', fn ($type) => $type
                 ->whereRaw("LOWER(code) LIKE ? ESCAPE '!'", [$term])
                 ->orWhereRaw("LOWER(name_ja) LIKE ? ESCAPE '!'", [$term]))
-                ->orWhereRaw("LOWER(title) LIKE ? ESCAPE '!'", [$term]));
+                ->orWhereRaw("LOWER(title) LIKE ? ESCAPE '!'", [$term])
+                ->orWhereRaw("LOWER(document_code) LIKE ? ESCAPE '!'", [$term])
+                ->orWhereRaw("LOWER(description) LIKE ? ESCAPE '!'", [$term]));
         }
         if (isset($filters['purpose'])) {
             $query->whereHas('purposes', fn ($q) => $q->where('code', $filters['purpose']));

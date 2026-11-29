@@ -89,7 +89,7 @@ export default function DocumentCollectionInspector({ caseId, itemId, canUpdate,
       : <DocumentCreationSection caseId={caseId} documentId={itemId} canUpdate={canUpdate} blocked={dirty || editing !== null || saving}/>
     : undefined
 
-  return <InspectorShell forceOverlay title={detail?.document_type?.name_ja ?? detail?.title ?? t('documentCollection.editor.detailTitle')} code={detail?.document_type?.code ?? '—'} subtitle={detail?.collection.source ?? t('documentCollection.list.sourceUnset')} onClose={close} footer={editing ? <>
+  return <InspectorShell forceOverlay title={detail?.document_type?.name_ja ?? detail?.title ?? t('documentCollection.editor.detailTitle')} code={detail?.document_type?.code ?? detail?.document_code ?? '—'} subtitle={detail?.collection.source ?? t('documentCollection.list.sourceUnset')} onClose={close} footer={editing ? <>
     {Object.keys(errors).length > 0 && <p role="alert" className="dc-danger">{t('documentCollection.editor.invalid')}</p>}
     <div><span className="dc-meta">{dirty ? t('documentCollection.editor.unsaved') : t('documentCollection.editor.savedState')}</span><button type="button" className="dc-button" disabled={saving} onClick={cancelEdit}>{t('documentCollection.editor.cancel')}</button><button type="button" className="dc-button dc-primary" disabled={!dirty || saving || loading} onClick={() => void save()}>{saving ? t('documentCollection.editor.saving') : t('documentCollection.editor.save')}</button></div>
   </> : undefined}>

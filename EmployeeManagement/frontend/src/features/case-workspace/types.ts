@@ -108,6 +108,7 @@ export type CaseTaskEmployeeOption = {
 }
 
 export type CaseTaskRequirementOption = {
+  document_code?: string | null
   id: number
   has_existing_task: boolean
   title: string
@@ -173,7 +174,7 @@ export type WorkspaceResponse = {
   case_file: CaseWorkspace
   summary: WorkspaceSummary
   can_decide_document_necessity?: boolean
-  operations?: { create_tasks: boolean; review_tasks: boolean; edit_overview: boolean; manage_tasks: boolean; delegate: boolean; edit_client: boolean }
+  operations?: { create_tasks: boolean; review_tasks: boolean; edit_overview: boolean; add_documents?: boolean; manage_tasks: boolean; delegate: boolean; edit_client: boolean }
 }
 export type WorkspaceTab = 'overview' | 'collection' | 'documents' | 'tasks' | 'interpretation' | 'deadlines' | 'parties' | 'timeline'
 

@@ -415,7 +415,7 @@ class C001DocumentWorkflowService
         $safeClient = Str::of($clientName)->replaceMatches('~[\\/:*?"<>|\x00-\x1F]+~u', '-')
             ->squish()->trim(' .-')->limit(60, '');
 
-        return 'C-001_委任契約書_CASE-'.$caseFile->id.'_'.$safeClient.'_v'.$instance->version.'.xlsx';
+        return 'C-001_委任契約書_'.$caseFile->filenameReference().'_'.$safeClient.'_v'.$instance->version.'.xlsx';
     }
 
     private function pdfFilename(string $workbookFilename): string

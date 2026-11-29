@@ -101,6 +101,9 @@ class CaseDocumentCollectionResource extends JsonResource
         return [
             'id' => $this->id,
             'title' => $this->title,
+            'document_code' => $this->document_code,
+            'description' => $this->description,
+            'created_by' => self::employee($this->createdByEmployee),
             'document_type' => $this->documentType ? [
                 'id' => $this->documentType->id, 'code' => $this->documentType->code,
                 'name_ja' => $this->documentType->name_ja,

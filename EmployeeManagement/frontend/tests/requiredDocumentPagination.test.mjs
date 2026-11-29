@@ -87,6 +87,23 @@ function descendants(node) {
   return [node, ...descendants(node.props.children)]
 }
 
+test('document-only delegation survives submission while old and new permissions default off', () => {
+  const { selectedCaseDelegations } = loader()(resolve('src/features/case-management/caseTaskDelegation.ts'))
+  const old = { user_id: 1, create_tasks: false, review_tasks: false, edit_overview: false }
+  const documentOnly = { ...old, user_id: 2, add_documents: true }
+  assert.deepEqual(selectedCaseDelegations([old, documentOnly]), [documentOnly])
+  const Fields = loader({ react: { ...React, useId: () => 'qa-delegation' } })(resolve('src/features/case-management/CaseTaskDelegationFields.tsx')).default
+  let changed
+  const tree = Fields({ candidates: [{ user_id: 1, name: 'QA Staff' }, { user_id: 2, name: 'QA Other' }], rows: [old], onChange: rows => { changed = rows } })
+  const checkbox = descendants(tree).find(node => node.type === 'label' && descendants(node).some(child => child.type === 'span' && child.props.children === '資料を追加'))
+  const input = descendants(checkbox).find(node => node.type === 'input')
+  assert.equal(input.props.checked, false)
+  input.props.onChange({ target: { checked: true } })
+  assert.deepEqual(changed, [{ ...old, add_documents: true }])
+  descendants(tree).find(node => node.type === 'select').props.onChange({ target: { value: '2' } })
+  assert.deepEqual(changed[1], { ...old, user_id: 2, add_documents: false })
+})
+
 // Execute component event handlers with a small state harness, not browser automation.
 // Static React rendering checks markup only, not pixel layout or real focus behavior.
 function panelHarness(all, props = {}) {
@@ -106,6 +123,9 @@ function panelHarness(all, props = {}) {
     'react-i18next': { useTranslation: () => ({ t: i18next.t.bind(i18next) }) },
     '../hooks/useWorkflowCaseDocuments': { useWorkflowCaseDocuments: () => collection },
     './RequiredDocumentInspector': { __esModule: true, default: function Inspector() { return null } },
+    './ManualDocumentDialog': { __esModule: true, default: function ManualDialog() { return null } },
+    './ApprovedDocumentsFolder': { __esModule: true, default: function ApprovedDocumentsFolder() { return null } },
+    '../../document-patterns/DocumentPatternPanel': { __esModule: true, default: function DocumentPatternPanel() { return null } },
     '../../../components/loading': { SectionSkeleton: () => React.createElement('div', null, 'Loading') },
     '../../../components/ui/UserAvatar': { UserAvatar: () => null },
   })(resolve('src/features/document-collection/components/RequiredDocumentsPanel.tsx')).default
@@ -125,6 +145,29 @@ function panelHarness(all, props = {}) {
   const rows = () => find(node => node.type.name === 'RequiredList').props.items
   return { render, find, control, click, rows, collection }
 }
+
+test('manual addition is capability-controlled and opens the new item after refreshing the list', async () => {
+  const reader = panelHarness(items(4), { canDecideNecessity: false })
+  reader.render()
+  assert.equal(reader.find(node => node.props.children === '資料を追加'), undefined)
+  const noCreateGrant = panelHarness(items(4), { canDecideNecessity: true, canAddManual: false })
+  noCreateGrant.render()
+  assert.equal(noCreateGrant.find(node => node.props.children === '資料を追加'), undefined)
+  const h = panelHarness(items(20), { canDecideNecessity: false, canAddManual: true })
+  h.render()
+  h.find(node => node.props.children === '資料を追加').props.onClick()
+  h.render()
+  const dialog = h.find(node => node.type.name === 'ManualDialog')
+  assert.equal(dialog.props.caseId, 49)
+  dialog.props.onCreated(21)
+  await Promise.resolve()
+  h.collection.items = items(21)
+  h.render()
+  assert.equal(h.collection.refreshCalls, 1)
+  assert.equal(h.find(node => node.type.name === 'Inspector').props.itemId, 21)
+  assert.equal(h.rows()[0].id, 21)
+  assert.equal(h.find(node => node.type.name === 'ManualDialog'), undefined)
+})
 
 test('a linked document opens its inspector even when it is not on the first page', () => {
   const h = panelHarness(items(48), { initialSelectedId: 21 })
