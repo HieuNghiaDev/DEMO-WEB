@@ -90,6 +90,80 @@ class InternalChatApiTest extends B21TestCase
         $this->getJson("/api/internal-chat/messages/{$id}")->assertOk()->assertJsonPath('message.attachments', []);
     }
 
+    public function test_image_thumbnails_are_lazy_private_bounded_and_keep_originals_unchanged(): void
+    {
+        Storage::fake('local');
+        $id = $this->post('/api/internal-chat/messages', [
+            'client_message_id' => (string) Str::uuid(),
+            'attachments' => [UploadedFile::fake()->image('photo.png', 2400, 1600)],
+        ], ['Accept' => 'application/json'])->assertCreated()->json('message.id');
+        $disk = Storage::disk('local');
+        $path = ChatMessage::findOrFail($id)->attachments[0]['path'];
+        $original = $disk->get($path);
+        $this->assertCount(0, $disk->allFiles('internal-chat-thumbnails'));
+
+        $url = "/api/internal-chat/messages/$id/attachments/1/thumbnail";
+        $other = $this->fixtureUser('thumbnail-recipient', []);
+        $this->actingAs($other);
+        $response = $this->get($url)->assertOk()->assertHeader('Content-Type', 'image/jpeg')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $bytes = $response->streamedContent();
+        $size = getimagesizefromstring($bytes);
+        $this->assertSame(512, max($size[0], $size[1]));
+        $this->assertSame('image/jpeg', $size['mime']);
+        $this->assertLessThan(strlen($original), strlen($bytes));
+        $this->assertCount(1, $disk->allFiles('internal-chat-thumbnails'));
+        $this->assertSame($bytes, $this->get($url)->assertOk()->streamedContent());
+        $this->assertSame($original, $this->get("/api/internal-chat/messages/$id/attachments/1")->assertOk()->streamedContent());
+        $this->getJson("/api/internal-chat/messages/$id/attachments/2/thumbnail")->assertNotFound();
+        $this->patchJson("/api/internal-chat/messages/$id/hide")->assertOk();
+        $this->getJson($url)->assertNotFound();
+
+        $this->actingAs($this->actor);
+        $this->get($url)->assertOk();
+        $this->patchJson("/api/internal-chat/messages/$id/recall")->assertOk();
+        $this->getJson($url)->assertNotFound();
+        $this->assertSame($original, $disk->get($path));
+        $this->app['auth']->forgetGuards();
+        $this->getJson($url)->assertUnauthorized();
+    }
+
+    public function test_jpeg_thumbnail_applies_camera_orientation_and_strips_exif_only_from_the_preview(): void
+    {
+        Storage::fake('local');
+        $jpeg = UploadedFile::fake()->image('camera.jpg', 60, 100)->getContent();
+        // Minimal little-endian EXIF IFD: orientation 6 (rotate 90 degrees clockwise).
+        $exif = "Exif\0\0II".pack('vVv', 42, 8, 1).pack('vvVv', 0x0112, 3, 1, 6)."\0\0".pack('V', 0);
+        $original = substr($jpeg, 0, 2)."\xff\xe1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
+        $id = $this->post('/api/internal-chat/messages', [
+            'client_message_id' => (string) Str::uuid(),
+            'attachments' => [UploadedFile::fake()->createWithContent('camera.jpg', $original)],
+        ], ['Accept' => 'application/json'])->assertCreated()->json('message.id');
+        $bytes = $this->get("/api/internal-chat/messages/$id/attachments/1/thumbnail")->assertOk()->streamedContent();
+        $size = getimagesizefromstring($bytes);
+        $this->assertSame([100, 60], [$size[0], $size[1]]);
+        $this->assertStringNotContainsString('Exif', $bytes);
+        $this->assertSame($original, $this->get("/api/internal-chat/messages/$id/attachments/1")->assertOk()->streamedContent());
+    }
+
+    public function test_thumbnail_rejects_non_images_and_oversized_dimensions_without_decoding(): void
+    {
+        Storage::fake('local');
+        $id = $this->post('/api/internal-chat/messages', [
+            'client_message_id' => (string) Str::uuid(),
+            'attachments' => [UploadedFile::fake()->createWithContent('test.pdf', "%PDF-1.4\nsynthetic\n%%EOF"),
+                UploadedFile::fake()->image('small.png', 64, 64)],
+        ], ['Accept' => 'application/json'])->assertCreated()->json('message.id');
+        $this->getJson("/api/internal-chat/messages/$id/attachments/1/thumbnail")->assertNotFound();
+        $path = ChatMessage::findOrFail($id)->attachments[1]['path'];
+        $header = "\x89PNG\r\n\x1a\n".pack('N', 13).'IHDR'.pack('NNCCCCC', 100000, 100000, 8, 2, 0, 0, 0).pack('N', 0);
+        Storage::disk('local')->put($path, $header);
+        $this->getJson("/api/internal-chat/messages/$id/attachments/2/thumbnail")->assertUnprocessable();
+        $this->assertCount(0, Storage::disk('local')->allFiles('internal-chat-thumbnails'));
+        $this->assertSame($header, Storage::disk('local')->get($path));
+    }
+
     public function test_attachment_upload_rejects_disguised_files_and_rolls_back_failed_message_writes(): void
     {
         Storage::fake('local');
@@ -193,6 +267,44 @@ class InternalChatApiTest extends B21TestCase
             ->assertOk()->assertJsonPath('messages.0.id', $ids[1])->assertJsonPath('pagination.latest_id', $ids[2]);
         $this->getJson('/api/internal-chat/messages?after_id='.($ids[2] + 100).'&limit=10')
             ->assertOk()->assertJsonCount(0, 'messages')->assertJsonPath('pagination.latest_id', $ids[2]);
+    }
+
+    public function test_large_history_stays_cursor_paged_without_loading_attachment_binaries(): void
+    {
+        Http::preventStrayRequests();
+        $first = $this->send('Synthetic capacity fixture')->assertCreated()->json('message.id');
+        $room = DB::table('chat_rooms')->value('id');
+        $now = now();
+        // Seed only the isolated SQLite fixture: no chat notifications, uploads or provider calls.
+        for ($batch = 0; $batch < 20; $batch++) {
+            $rows = [];
+            for ($index = 0; $index < 500; $index++) $rows[] = [
+                'chat_room_id' => $room, 'user_id' => $this->actor->id, 'employee_id' => $this->actor->employee_id,
+                'client_message_id' => (string) Str::uuid(), 'original_text' => 'Synthetic bounded-history fixture',
+                'source_language' => 'ja', 'created_at' => $now, 'updated_at' => $now,
+                'attachments' => json_encode([['name' => 'synthetic.pdf', 'size' => 10 * 1024 * 1024,
+                    'mime_type' => 'application/pdf', 'sha256' => str_repeat('a', 64), 'path' => 'internal-chat/not-downloaded']]),
+            ];
+            DB::table('chat_messages')->insert($rows);
+        }
+        $this->assertDatabaseCount('chat_messages', 10001);
+        $recipient = $this->fixtureUser('chat-capacity-reader', []);
+        $this->actingAs($recipient);
+        $url = '/api/internal-chat/messages';
+        $latest = $this->getJson($url)->assertOk()->assertJsonCount(20, 'messages')->assertJsonPath('pagination.has_more', true)
+            ->assertJsonPath('unread_count', 10001)->assertJsonPath('first_unread_id', $first);
+        $ids = array_column($latest->json('messages'), 'id');
+        $older = $this->getJson($url.'?limit=50&before_id='.$ids[0])->assertOk()->assertJsonCount(50, 'messages');
+        $this->assertEmpty(array_intersect($ids, array_column($older->json('messages'), 'id')));
+        $this->getJson($url.'?limit=50&after_id='.$ids[0])->assertOk()->assertJsonCount(19, 'messages');
+        $this->getJson($url.'?limit=51')->assertUnprocessable();
+        $this->getJson($url.'/'.$first)->assertOk()->assertJsonPath('message.id', $first);
+        foreach ([$latest, $older] as $page) {
+            $this->assertLessThan(128 * 1024, strlen($page->getContent()));
+            $page->assertJsonMissingPath('messages.0.attachments.0.path')
+                ->assertJsonMissingPath('messages.0.attachments.0.sha256');
+        }
+        Http::assertNothingSent();
     }
 
     public function test_default_history_is_twenty_and_older_pages_exhaust_without_overlapping(): void

@@ -52,6 +52,13 @@ export const fetchChatAttachment = async (messageId: number, attachmentId: numbe
   return response.data
 }
 
+export const fetchChatThumbnail = async (messageId: number, attachmentId: number, signal: AbortSignal) => {
+  const response = await api.get<Blob>(`/internal-chat/messages/${messageId}/attachments/${attachmentId}/thumbnail`, {
+    signal, responseType: 'blob', timeout: 30_000,
+  })
+  return response.data
+}
+
 export const changeChatMessage = async (id: number, action: ChatActionName, signal: AbortSignal) => {
   const response = await api.patch<ChatMessageAction>(`/internal-chat/messages/${id}/${action}`, undefined, { signal, timeout: chatSyncTimeout })
   return response.data

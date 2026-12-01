@@ -39,6 +39,11 @@ return [
         ],
     ],
 
+    'drive_workspace_v2' => [
+        'enabled' => env('GOOGLE_DRIVE_WORKSPACE_V2_ENABLED', false),
+        'root_folder_id' => env('GOOGLE_DRIVE_WORKSPACE_V2_ROOT_FOLDER_ID'),
+    ],
+
     'google_drive' => [
         'enabled' => env('GOOGLE_DRIVE_ENABLED', false),
         'auth_mode' => env('GOOGLE_DRIVE_AUTH_MODE', 'service_account'),

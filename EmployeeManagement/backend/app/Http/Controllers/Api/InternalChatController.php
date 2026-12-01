@@ -77,6 +77,11 @@ class InternalChatController extends Controller
         return $this->chat->downloadAttachment($request->user(), $message, $attachment);
     }
 
+    public function thumbnail(Request $request, int $message, int $attachment): StreamedResponse
+    {
+        return $this->chat->downloadAttachment($request->user(), $message, $attachment, true);
+    }
+
     public function messageAction(Request $request, int $message, string $action): JsonResponse
     {
         $request->validate([

@@ -414,12 +414,9 @@
   }
 }
 
-.internal-chat-message-row + .internal-chat-message-row {
-  margin-block-start: 10px;
-}
-
-.internal-chat-message-row + .internal-chat-message-row--grouped {
-  margin-block-start: 4px;
+.internal-chat-window {
+  display: block;
+  min-width: 0;
 }
 
 .internal-chat-load-older-btn {
@@ -1193,6 +1190,12 @@
 .internal-chat-image-frame.is-loaded {
   aspect-ratio: auto;
   background: transparent;
+}
+
+.internal-chat-image-fallback {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
 }
 
 .internal-chat-image-open {

@@ -1137,6 +1137,7 @@ Tất cả endpoint nằm trong nhóm Sanctum + active account + password/MFA hi
 | GET | `/api/internal-chat/messages/{id}` | Lấy một tin trong kênh để mở trích dẫn hoặc tin ghim nằm ngoài trang hiện tại. Tin đã ẩn với người gọi trả 404. |
 | POST | `/api/internal-chat/messages/{id}/translations` | Yêu cầu Gemini dịch tin hiện có với `{ pair }`. Hai lựa chọn là `ja-vi` và `ja-zh` (tiếng Trung giản thể). Trả `translations` đã lưu. Tin đã ẩn, thu hồi hoặc chỉ chứa tệp trả 404. |
 | GET | `/api/internal-chat/messages/{id}/attachments/{attachment}` | Tải tệp qua quyền truy cập Chat hiện tại. ID tệp là thứ tự trong tin, bắt đầu từ 1. Tệp của tin đã thu hồi hoặc đã ẩn với người gọi trả 404. API tin nhắn chỉ trả ID, tên, kích thước và MIME của tệp. |
+| GET | `/api/internal-chat/messages/{id}/attachments/{attachment}/thumbnail` | Thumbnail JPEG cạnh dài tối đa 512px cho ảnh JPEG/PNG/WebP, tạo theo nhu cầu và cache private. Kiểm tra đầy đủ eligibility/room/ẩn/thu hồi/file gốc trước cả khi dùng cache; không trả đường dẫn kho. Non-image trả 404; ảnh vượt ngân sách decode trả 422; thiếu GD trả 503. File gốc và endpoint download giữ nguyên. |
 | PATCH | `/api/internal-chat/messages/{id}/{recall\|pin\|unpin\|hide\|retry}` | Người gửi có thể thu hồi tin của mình hoặc thử dịch lại tin dịch lỗi khi bộ dịch hoạt động. Mọi nhân viên đủ điều kiện dùng Chat đều có thể ghim và bỏ ghim. Ẩn chỉ áp dụng cho tài khoản đang gọi. |
 | GET | `/api/internal-chat/pins` | Lấy các tin đang ghim cho thành viên đủ điều kiện. |
 | GET | `/api/internal-chat/members?q=` | Gợi ý tối đa 20 nhân viên đủ điều kiện dùng kênh chung, tìm theo tên/kana/mã nhân viên. Chỉ trả user_id, employee_id, name, employee_code và avatar_path. Không trả email hoặc dữ liệu HR riêng tư. Chưa có schema mentions trả 503. |
@@ -1210,3 +1211,21 @@ POST /api/case-files/{caseFile}/document-collection nhận request_key UUID, doc
 Yêu cầu case.view, CaseFilePolicy::view và operations.add_documents trên đúng hồ sơ có phạm vi ghi. Luật sư/Admin đang hoạt động cần document.create; nhân viên/trợ lý chỉ thêm khi được cấp riêng add_documents qua 担当者. Cờ mặc định tắt; tạo task/sửa tổng quan không tự cấp cờ này. Quyền mới chỉ thêm đầu mục nhập tay required, không cho chọn/bỏ tài liệu mẫu hoặc đổi necessity của tài liệu đã có. Người tạo/quyết định và thời gian do server xác định; mọi trường payload khác bị 422. Schema chưa sẵn sàng thì capability false.
 
 Trả document gồm id/document_code/title/description/created_at/created_by_employee_id/necessity_status/is_template_generated, HTTP 201 khi tạo và 200 khi gửi lại cùng key/payload/actor trong cùng hồ sơ. Khác nội dung/actor hoặc tài liệu đã xóa trả 409. GET collection/detail bổ sung document_code, description, created_by `{id, display_name}`; tìm kiếm hỗ trợ mã/mô tả nhập tay. Ghi CaseDocument + audit cùng transaction, không tạo document_types/rules hoặc task. Tài liệu mới required/not_started/undetermined/unreviewed, không gắn type/rule/template. Upload và giao việc dùng các API chi tiết hiện có. Xem features/MANUAL_REQUIRED_DOCUMENTS.md.
+
+## Demo Drive workspace v2 — 2026-11-30, local
+
+Prefix `/api/drive-workspace-v2`, Sanctum + active account + `case.view`; service yêu cầu Employee active và feature enabled. Owner cho phép mọi nhân viên có quyền module thao tác toàn bộ root demo; không dùng permission document necessity của quy trình cũ. Root chỉ lấy từ server config, mọi ID phải chứng minh là descendant của root qua Drive metadata.
+
+| Method / route | Contract |
+| --- | --- |
+| GET `/` | `folder_id?`, `page_token?`, `q?` (tên trong folder hiện tại), `trashed?`; trả root_id, folder, breadcrumbs, items, next_page_token, observed_at, can_write; tối đa 100 mục/trang |
+| GET `/items/{id}` | `{item}` gồm metadata và capabilities đã lọc bảo vệ |
+| GET `/items/{id}/download` | Binary streaming private/no-store/nosniff; Google native yêu cầu mở Drive |
+| GET `/history` | `{operations}` 50 intent gần nhất của root, actor snapshot/thời gian/trạng thái |
+| POST `/operations` | Multipart: request_key UUID, action, target_id, name?, description?, expected_version?, file?; trả `{item, operation_id}` |
+
+Action: `create_client` (chỉ folder tại root), `create_folder`, `upload`, `rename`, `describe`, `replace`, `trash`, `restore`. Không tạo Client/CaseFile hoặc renumber thư mục cũ. Upload giữ tên file; replace giữ ID/tên, cùng extension và pin revision nhị phân trước khi ghi. Xóa chỉ trash, thư mục phải rỗng. Metadata edits cần expected_version; stale trả 409. File tối đa 20 MiB qua allowlist hiện có; TXT/CSV/JSON UTF-8 không NUL tối đa 1 MiB. root_id/user_id/parents/permissions từ client bị cấm. Không theo shortcut hoặc thay sharing/parent.
+
+Từ 2026-12-01, create_client bắt buộc client_name, client_name_kana, client_address, case_prefix (H/R/KT/M/K/Z/T/KK active), thay trường name nhập tự do của client cũ. name/client_reference tự truyền bị 422; backend cấp mã root/type, tạo tên `R-046 TÊN（カタカナ・住所・労災）` và description. UI, script QA và các test đã đổi theo contract này. Các action khác không nhận bốn trường khách hàng. GET danh sách bổ sung case_types và item.case_category `{prefix,name,reference}` nullable; query case_prefix nhận tám prefix hoặc unclassified, chỉ dùng ở root. Pagination giữ nguyên Drive cursor; một trang lọc rỗng vẫn có thể còn next_page_token. Folder cũ không bị ghi tag khi lọc.
+
+Một request_key chỉ dùng cho cùng actor/hash/root. Intent unknown/pending được đối chiếu marker, không tự ghi lại; completed trả kết quả cũ. Feature/schema chưa bật trả 503; ngoài root trả 404; mục quy trình cũ được bảo vệ không được sửa. Không có bảo đảm compare-and-swap giữa app và người dùng Drive khi provider không trả ETag. Xem [phạm vi, an toàn và giới hạn](features/DRIVE_WORKSPACE_V2.md).

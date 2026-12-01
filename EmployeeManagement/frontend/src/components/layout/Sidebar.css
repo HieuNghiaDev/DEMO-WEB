@@ -1,0 +1,8 @@
+#main-sidebar .themis-sidebar-active { background: var(--tm-primary); }
+body.themis-sidebar-open .workspace-tools-dock { visibility: hidden; }
+#main-sidebar .themis-sidebar-paused { padding: 2px 5px; border: 1px solid var(--tm-border); border-radius: 4px; background: var(--tm-surface-elevated); color: var(--tm-warning); font-size: 10px; line-height: 1.4; }
+#main-sidebar .themis-sidebar-workspace { padding: 0 5px 8px 0; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--tm-border-strong) transparent; }
+#main-sidebar .themis-sidebar-workspace::-webkit-scrollbar { width: 5px; }
+#main-sidebar .themis-sidebar-workspace::-webkit-scrollbar-track { background: transparent; }
+#main-sidebar .themis-sidebar-workspace::-webkit-scrollbar-thumb { background: var(--tm-border-strong); border-radius: 4px; }
+#main-sidebar .themis-sidebar-workspace::-webkit-scrollbar-button { display: none; }

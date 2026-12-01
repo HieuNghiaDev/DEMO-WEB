@@ -161,6 +161,14 @@ Route::middleware([
         'markRead',
     ]);
 
+    Route::prefix('drive-workspace-v2')->middleware('permission:case.view')->group(function (): void {
+        Route::get('/', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'index']);
+        Route::get('/history', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'history']);
+        Route::post('/operations', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'mutate'])->middleware('throttle:30,1');
+        Route::get('/items/{id}', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'show']);
+        Route::get('/items/{id}/download', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'download']);
+    });
+
     Route::prefix('internal-chat')->group(function (): void {
         Route::get('/members', [InternalChatController::class, 'members']);
         Route::get('/messages', [InternalChatController::class, 'index']);
@@ -170,6 +178,8 @@ Route::middleware([
         Route::post('/messages/{message}/translations', [InternalChatController::class, 'translate'])
             ->whereNumber('message')->middleware('throttle:internal-chat-send');
         Route::get('/messages/{message}/attachments/{attachment}', [InternalChatController::class, 'downloadAttachment'])
+            ->whereNumber(['message', 'attachment']);
+        Route::get('/messages/{message}/attachments/{attachment}/thumbnail', [InternalChatController::class, 'thumbnail'])
             ->whereNumber(['message', 'attachment']);
         Route::patch('/messages/{message}/{action}', [InternalChatController::class, 'messageAction'])
             ->whereNumber('message')->whereIn('action', ['recall', 'pin', 'unpin', 'hide', 'retry'])->middleware('throttle:internal-chat-send');

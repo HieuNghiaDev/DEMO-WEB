@@ -2,7 +2,7 @@ import NotificationBell from '../employee-room/NotificationBell'
 import { useEffect, useRef, useState } from 'react'
 import {
   BotMessageSquare, Code2, FileSpreadsheet, FolderKanban, Home, LogOut,
-  Menu, Settings, UsersRound, History, X, type LucideIcon,
+  Menu, Settings, UsersRound, History, FolderSync, X, type LucideIcon,
 } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -12,12 +12,14 @@ import SidebarUtilityPanel from './SidebarUtilityPanel'
 import { UserAvatar } from '../ui'
 import { getEmployeeAvatarImageUrl } from '../../utils/employeeAvatar'
 import { quickHistoryCopy } from '../../features/quick-history/copy'
+import './Sidebar.css'
 
-function SidebarItem({ path, name, icon: Icon, onSelect }: {
+function SidebarItem({ path, name, icon: Icon, onSelect, paused = false }: {
   path: string
   name: string
   icon: LucideIcon
   onSelect: () => void
+  paused?: boolean
 }) {
   return (
     <NavLink
@@ -34,10 +36,9 @@ function SidebarItem({ path, name, icon: Icon, onSelect }: {
     >
       {({ isActive }) => (
         <>
-          {/* Smooth animated active pill background */}
           <span
-            className={`absolute inset-0 rounded-xl bg-gradient-to-r from-indigo-700 to-indigo-900 shadow-md shadow-indigo-700/20 transition-all duration-250 ease-out pointer-events-none dark:!bg-none dark:!bg-[#25255f] dark:!shadow-none ${
-              isActive ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
+            className={`themis-sidebar-active absolute inset-0 rounded-xl transition-opacity pointer-events-none ${
+              isActive ? 'opacity-100' : 'opacity-0'
             }`}
             aria-hidden="true"
           />
@@ -53,12 +54,7 @@ function SidebarItem({ path, name, icon: Icon, onSelect }: {
             aria-hidden="true"
           />
           <span className="relative z-10 min-w-0 flex-1 truncate">{name}</span>
-          <span
-            className={`relative z-10 h-1.5 w-1.5 shrink-0 rounded-full bg-white shadow-xs transition-all duration-250 ease-out ${
-              isActive ? 'opacity-100 scale-100' : 'opacity-0 scale-0'
-            }`}
-            aria-hidden="true"
-          />
+          {paused && <span className="themis-sidebar-paused relative z-10 shrink-0">一時停止</span>}
         </>
       )}
     </NavLink>
@@ -81,7 +77,8 @@ export default function Sidebar() {
   const menuItems = [
     { path: '/', name: t('navigation.employeeRoom'), icon: Home },
     { path: '/organization', name: t('navigation.organization'), icon: UsersRound },
-    { path: '/quests', name: t('navigation.businessQuest'), icon: FolderKanban },
+    { path: '/quests', name: t('navigation.businessQuest'), icon: FolderKanban, paused: true },
+    ...(user?.permission_names.includes('case.view') ? [{ path: '/drive-workspace-v2', name: 'デモ：案件管理 v2', icon: FolderSync }] : []),
     { path: '/quick-history', name: (i18n.resolvedLanguage ?? i18n.language).startsWith('vi') ? quickHistoryCopy.vi.title : quickHistoryCopy.ja.title, icon: History },
     { path: '/visa-progress', name: t('navigation.visaProgress'), icon: FileSpreadsheet },
     { path: '/ai', name: t('navigation.aiEmployee'), icon: BotMessageSquare },
@@ -92,6 +89,7 @@ export default function Sidebar() {
     const trigger = triggerRef.current
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
+    document.body.classList.add('themis-sidebar-open')
     const desktop = window.matchMedia('(min-width: 1280px)')
     const closeOnDesktop = () => { if (desktop.matches) setIsOpen(false) }
     const focusable = () => Array.from(sidebarRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled])') ?? [])
@@ -115,6 +113,7 @@ export default function Sidebar() {
     desktop.addEventListener('change', closeOnDesktop)
     return () => {
       document.body.style.overflow = previousOverflow
+      document.body.classList.remove('themis-sidebar-open')
       window.removeEventListener('keydown', handleKey)
       desktop.removeEventListener('change', closeOnDesktop)
       if (!desktop.matches) trigger?.focus()
@@ -176,16 +175,20 @@ export default function Sidebar() {
         <button type="button" onClick={closeMenu} aria-label={t('sidebar.closeMenu')} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-white/[0.06] dark:hover:text-slate-200 xl:hidden"><X size={18} /></button>
       </div>
       <SidebarUtilityPanel />
-      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-label={t('sidebar.workspaceAndSystem')}>
+      <nav className="flex min-h-0 flex-1 flex-col" aria-label={t('sidebar.workspaceAndSystem')}>
+        <div className="themis-sidebar-workspace min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mb-2 mt-2 flex items-baseline justify-between gap-2 px-3 text-[11px] font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase">
           <span>{t('sidebar.workspace')}</span><span className="tracking-widest text-[10px] text-slate-400 dark:text-slate-500">WORKSPACE</span>
         </div>
         <div className="space-y-1">{menuItems.map((item) => <SidebarItem key={item.path} {...item} onSelect={closeMenu} />)}</div>
-        <div className="mb-2 mt-5 flex items-baseline justify-between gap-2 border-t border-slate-200 px-3 pt-4 text-[11px] font-bold tracking-wider text-slate-500 dark:border-white/[0.08] dark:text-slate-400 uppercase">
+        </div>
+        <div className="shrink-0 border-t border-slate-200 pt-2 dark:border-white/[0.08]">
+        <div className="mb-2 flex items-baseline justify-between gap-2 px-3 text-[11px] font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase">
           <span>{t('sidebar.system')}</span><span className="tracking-widest text-[10px] text-slate-400 dark:text-slate-500">SYSTEM</span>
         </div>
         <SidebarItem path="/system" name={t('navigation.settings')} icon={Settings} onSelect={closeMenu} />
         {canViewDeveloperConsole && <SidebarItem path="/developer" name="開発者" icon={Code2} onSelect={closeMenu} />}
+        </div>
       </nav>
       <div className="mt-4 shrink-0 border-t border-slate-200/90 pt-3 dark:border-white/[0.08]">
         <div className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-50 via-white to-indigo-50/50 p-2 shadow-xs transition-all duration-150 hover:border-indigo-300 hover:shadow-sm dark:!bg-none dark:!bg-tm-surface dark:border-tm-border dark:shadow-none dark:hover:border-tm-border-strong dark:hover:shadow-none">

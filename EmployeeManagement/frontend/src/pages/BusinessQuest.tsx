@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { useAuth } from '../contexts/AuthContext'
+import CaseManagementPaused from '../features/case-management/CaseManagementPaused'
 import { aiDocumentForCase } from '../features/ai/navigationResults'
 import { CaseWorkspaceView } from '../features/case-workspace/CaseWorkspacePage'
 import type { WorkspaceTab } from '../features/case-workspace/types'
@@ -17,8 +17,7 @@ import { mapCaseFile } from './business-quest/helpers'
 import type { BusinessCase, CaseQuickFilter, CaseStatus } from './business-quest/types'
 
 export default function BusinessQuest() {
-  const { user } = useAuth()
-  return <CaseManagement user={user}/>
+  return <CaseManagementPaused/>
 }
 
 // Route orchestration is independent of authentication storage; the app supplies its authenticated viewer.

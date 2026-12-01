@@ -6,6 +6,7 @@ import MessageList from './MessageList'
 import ChatComposer from './ChatComposer'
 import MessageBubble from './MessageBubble'
 import type { ChatReply, InternalChatMessage } from './types'
+import type { ChatMessageListHandle } from './useChatMessageWindow'
 
 export default function InternalChatPanel({
   variant = 'embedded',
@@ -18,8 +19,9 @@ export default function InternalChatPanel({
   const markVisibleRead = chat.markVisibleRead
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
-  const previousLatestRef = useRef<number | undefined>(undefined)
-  const olderAnchor = useRef<{ id: number; top: number } | null>(null)
+  const messageListRef = useRef<ChatMessageListHandle | null>(null)
+  const [windowRevision, setWindowRevision] = useState(0)
+  const onWindowChange = useCallback(() => setWindowRevision(current => current + 1), [])
   const [readingAt, setReadingAt] = useState<number | null>(null)
   const [jumpId, setJumpId] = useState<number | null>(null)
   const [loadingUnread, setLoadingUnread] = useState(false)
@@ -36,14 +38,8 @@ export default function InternalChatPanel({
   }, [setReply])
 
   const jumpToMessage = useCallback((id: number) => {
-    const list = scrollRef.current
-    const row = list?.querySelector<HTMLElement>(`[data-chat-row-id="${id}"]`)
-    if (list && row) {
+    if (messageListRef.current?.scrollToMessage(id)) {
       setJumpId(null)
-      const top = list.scrollTop + row.getBoundingClientRect().top - list.getBoundingClientRect().top
-        - Math.max(0, (list.clientHeight - row.offsetHeight) / 2)
-      list.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
-      row.focus({ preventScroll: true })
     } else {
       setJumpResult(undefined)
       setJumpId(id)
@@ -68,37 +64,9 @@ export default function InternalChatPanel({
     clearMessageFocus()
   }, [focusedMessageId, clearMessageFocus, jumpToMessage])
 
-  useLayoutEffect(() => {
-    const list = scrollRef.current
-    const anchor = olderAnchor.current
-    if (list && anchor && oldest !== anchor.id) {
-      if (nearBottom.current) {
-        list.scrollTop = list.scrollHeight
-      } else {
-        const row = list.querySelector(`[data-chat-row-id="${anchor.id}"]`)
-        if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - anchor.top
-      }
-      olderAnchor.current = null
-    } else if (list && latest && latest !== previousLatestRef.current && nearBottom.current) {
-      list.scrollTop = list.scrollHeight
-      const previous = previousLatestRef.current
-      if (previous !== undefined && latest > previous && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        const bubble = list.querySelector<HTMLElement>(`[data-chat-row-id="${latest}"] .internal-chat-bubble`)
-        bubble?.animate?.([{ opacity: 0.55, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }],
-          { duration: 190, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)' })
-      }
-    }
-    previousLatestRef.current = latest
-  }, [oldest, latest])
-
   const loadOlder = async () => {
-    const list = scrollRef.current
-    if (!list || !oldest || !chat.hasOlder || chat.isLoadingOlder || olderAnchor.current) return
-    const row = list.querySelector(`[data-chat-row-id="${oldest}"]`)
-    if (!row) return
-    const anchor = { id: oldest, top: row.getBoundingClientRect().top - list.getBoundingClientRect().top }
-    olderAnchor.current = anchor
-    if (!await chat.loadOlder() && olderAnchor.current === anchor) olderAnchor.current = null
+    if (!oldest || !chat.hasOlder || chat.isLoadingOlder) return
+    await chat.loadOlder()
   }
 
   const jumpToLatest = () => {
@@ -112,21 +80,14 @@ export default function InternalChatPanel({
   }
 
   const scrollToUnreadRow = useCallback((id: number) => {
-    const list = scrollRef.current
-    const message = list?.querySelector<HTMLElement>(`[data-chat-readable-id="${id}"]`)
-    const row = message?.closest<HTMLElement>('[data-chat-row-id]')
-    if (!list || !row) return false
     // Jump directly so messages passed over are not observed as read.
-    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top
-    row.focus({ preventScroll: true })
-    return true
+    return messageListRef.current?.scrollToMessage(id, 'start') ?? false
   }, [])
 
   const jumpToUnread = async () => {
     const id = chat.firstUnreadId
     if (!id || loadingUnread) return
     nearBottom.current = false
-    olderAnchor.current = null
     if (scrollToUnreadRow(id)) return
     setLoadingUnread(true)
     if (await chat.loadOlder(id)) unreadRow.current = id
@@ -151,7 +112,14 @@ export default function InternalChatPanel({
       queuedIds.clear()
     }
     const flushVisibleReads = () => {
-      const ids = [...queuedIds]
+      const bounds = list.getBoundingClientRect()
+      const ids = [...queuedIds].filter(id => {
+        const row = list.querySelector<HTMLElement>(`[data-chat-readable-id="${id}"]`)
+        if (!row) return false
+        const rect = row.getBoundingClientRect()
+        return rect.bottom > Math.max(0, bounds.top) && rect.top < Math.min(window.innerHeight, bounds.bottom)
+          && rect.right > Math.max(0, bounds.left) && rect.left < Math.min(window.innerWidth, bounds.right)
+      })
       cancelQueuedRead()
       if (observing && document.visibilityState === 'visible' && list.isConnected && ids.length) {
         void markVisibleRead(ids)
@@ -183,7 +151,7 @@ export default function InternalChatPanel({
       observer.disconnect()
       document.removeEventListener('visibilitychange', observeVisibleTab)
     }
-  }, [chat.messages, markVisibleRead, jumpId, loadingUnread])
+  }, [chat.messages, windowRevision, markVisibleRead, jumpId, loadingUnread])
 
   return (
     <section
@@ -227,7 +195,7 @@ export default function InternalChatPanel({
         </div>
       )}
       <div className="internal-chat-history">
-      <MessageList messages={chat.messages} receipts={chat.receipts} scrollRef={scrollRef} error={chat.error}
+      <MessageList messages={chat.messages} receipts={chat.receipts} scrollRef={scrollRef} windowRef={messageListRef} onWindowChange={onWindowChange} error={chat.error}
         actionsEnabled={chat.actionsEnabled} hideEnabled={chat.hideEnabled} canPin={chat.canPin} onAction={chat.messageAction}
         translationPair={chat.translationPair} onTranslate={chat.translateMessage}
         onReply={onReply} onJump={jumpToMessage}
@@ -236,11 +204,6 @@ export default function InternalChatPanel({
           const list = event.currentTarget
           nearBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48
           setReadingAt(current => nearBottom.current ? null : (current ?? latest ?? null))
-          const anchor = olderAnchor.current
-          if (anchor) {
-            const row = list.querySelector(`[data-chat-row-id="${anchor.id}"]`)
-            if (row) anchor.top = row.getBoundingClientRect().top - list.getBoundingClientRect().top
-          }
           if (list.scrollTop <= 96 && !nearBottom.current && !chat.error && !loadingUnread) void loadOlder()
         }} />
       {jumpId === null && readingAt !== null && latest !== undefined && (

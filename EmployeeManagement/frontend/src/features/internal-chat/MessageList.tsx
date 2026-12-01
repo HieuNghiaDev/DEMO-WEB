@@ -1,7 +1,8 @@
-import { memo, useMemo, type RefObject, type UIEventHandler } from 'react'
+import { memo, useMemo, type Ref, type RefObject, type UIEventHandler } from 'react'
 import { ArrowDown, LoaderCircle, MessageSquareText } from 'lucide-react'
 import MessageBubble from './MessageBubble'
 import type { ChatActionName, ChatReceipt, ChatReply, ChatTranslationPair, InternalChatMessage } from './types'
+import { useChatMessageWindow, type ChatMessageListHandle } from './useChatMessageWindow'
 
 type MessageActions = {
   actionsEnabled?: boolean
@@ -53,19 +54,21 @@ function formatChatDateSeparator(dateString: string): string {
 }
 
 const ChatMessageRow = memo(function ChatMessageRow({
-  message, receipt, readerMarkers, showDate, grouped, actionsEnabled, hideEnabled, canPin, onReply, onAction, onJump, translationPair, onTranslate,
+  message, receipt, readerMarkers, showDate, grouped, spacing, actionsEnabled, hideEnabled, canPin, onReply, onAction, onJump, translationPair, onTranslate,
 }: {
   message: InternalChatMessage
   receipt?: ChatReceipt
   readerMarkers?: ChatReceipt['readers']
   showDate: boolean
   grouped: boolean
+  spacing: number
 } & MessageActions) {
   const dateLabel = showDate ? formatChatDateSeparator(message.created_at) : ''
   return (
     <div
       className={`internal-chat-message-row${grouped ? ' internal-chat-message-row--grouped' : ''}`}
       data-chat-row-id={message.id}
+      style={{ paddingBlockStart: spacing }}
       tabIndex={-1}
     >
       {showDate && (
@@ -80,12 +83,14 @@ const ChatMessageRow = memo(function ChatMessageRow({
 })
 
 export default function MessageList({
-  messages, receipts, scrollRef, onScroll, error, isInitialLoading, hasOlder, isLoadingOlder, onLoadOlder,
+  messages, receipts, scrollRef, windowRef, onWindowChange, onScroll, error, isInitialLoading, hasOlder, isLoadingOlder, onLoadOlder,
   actionsEnabled, hideEnabled, canPin, onReply, onAction, onJump, translationPair, onTranslate,
 }: {
   messages: InternalChatMessage[]
   receipts?: Record<number, ChatReceipt>
   scrollRef: RefObject<HTMLDivElement | null>
+  windowRef?: Ref<ChatMessageListHandle>
+  onWindowChange?: () => void
   onScroll: UIEventHandler<HTMLDivElement>
   error: string
   isInitialLoading: boolean
@@ -93,7 +98,9 @@ export default function MessageList({
   isLoadingOlder: boolean
   onLoadOlder: () => void
 } & MessageActions) {
-  const messageRows = useMemo(() => {
+  const ids = useMemo(() => messages.map(message => message.id), [messages])
+  const { start, end, contentRef, topSpace, bottomSpace, onScroll: updateViewport } = useChatMessageWindow(ids, scrollRef, windowRef, onWindowChange)
+  const markersByMessage = useMemo(() => {
     const markedReaders = new Set<number>()
     const markersByMessage = new Map<number, ChatReceipt['readers']>()
     // Walk the conversation from newest to oldest so each reader has one marker.
@@ -109,10 +116,15 @@ export default function MessageList({
       if (markers.length) markersByMessage.set(message.id, markers.length === readers.length ? readers : markers)
     }
 
+    return markersByMessage
+  }, [messages, receipts])
+
+  const messageRows = useMemo(() => {
     const rows = []
-    let previousDay: string | undefined
-    let previousMessage: InternalChatMessage | undefined
-    for (const message of messages) {
+    let previousMessage = messages[start - 1]
+    let previousDay = previousMessage ? calendarDay.format(new Date(previousMessage.created_at)) : undefined
+    for (let index = start; index < end; index++) {
+      const message = messages[index]
       const day = calendarDay.format(new Date(message.created_at))
       const showDate = day !== previousDay
       const timeGapMs = previousMessage
@@ -129,17 +141,17 @@ export default function MessageList({
       )
       previousDay = day
       previousMessage = message
-      rows.push(<ChatMessageRow key={message.id} message={message} receipt={receipts?.[message.id]} readerMarkers={markersByMessage.get(message.id)} showDate={showDate} grouped={grouped}
+      rows.push(<ChatMessageRow key={message.id} message={message} receipt={receipts?.[message.id]} readerMarkers={markersByMessage.get(message.id)} showDate={showDate} grouped={grouped} spacing={index === 0 ? 0 : grouped ? 4 : 10}
         actionsEnabled={actionsEnabled} hideEnabled={hideEnabled} canPin={canPin} onReply={onReply} onAction={onAction} onJump={onJump}
         translationPair={translationPair} onTranslate={onTranslate} />)
     }
     return rows
-  }, [messages, receipts, actionsEnabled, hideEnabled, canPin, onReply, onAction, onJump, translationPair, onTranslate])
+  }, [messages, receipts, markersByMessage, start, end, actionsEnabled, hideEnabled, canPin, onReply, onAction, onJump, translationPair, onTranslate])
   return (
     <div
       className="internal-chat-scroll-area"
       ref={scrollRef}
-      onScroll={onScroll}
+      onScroll={event => { updateViewport(); onScroll(event) }}
       role="log"
       tabIndex={0}
       aria-live="polite"
@@ -175,7 +187,9 @@ export default function MessageList({
           <span className="text-slate-500 text-xs">最初の連絡を送信できます。</span>
         </div>
       ) : (
-        messageRows
+        <div ref={contentRef} className="internal-chat-window" style={{ paddingTop: topSpace, paddingBottom: bottomSpace }}>
+          {messageRows}
+        </div>
       )}
     </div>
   )

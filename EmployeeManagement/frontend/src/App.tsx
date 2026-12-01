@@ -30,6 +30,7 @@ import { lazy, Suspense } from "react";
 import { LoadingState } from "./components/ui";
 
 const DocumentCollectionMockupPage = lazy(() => import("./features/document-collection-mockup/DocumentCollectionMockupPage"));
+const DriveWorkspacePage = lazy(() => import('./features/drive-workspace/DriveWorkspacePage'));
 
 function App() {
   return (
@@ -51,6 +52,7 @@ function App() {
               />
               <Route path="/quests/*" element={<BusinessQuest />} />
               <Route path="/quick-history" element={<QuickHistoryPage />} />
+              <Route path="/drive-workspace-v2" element={<Suspense fallback={<LoadingState message="Driveの案件フォルダーを開いています…" variant="page" />}><DriveWorkspacePage /></Suspense>} />
               <Route path="/visa-progress" element={<VisaProgress />} />
               <Route path="/ai" element={<AIEmployees />} />
               <Route path="/approvals" element={<ApprovalRoom />} />

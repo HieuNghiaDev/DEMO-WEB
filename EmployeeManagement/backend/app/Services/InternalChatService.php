@@ -428,7 +428,7 @@ final class InternalChatService
         return $this->serialize($message, $actor, $phaseTwo && $this->translationConfigured());
     }
 
-    public function downloadAttachment(User $actor, int $id, int $slot): StreamedResponse
+    public function downloadAttachment(User $actor, int $id, int $slot, bool $thumbnail = false): StreamedResponse
     {
         $room = $this->room($actor);
         abort_unless($room, 404);
@@ -439,6 +439,16 @@ final class InternalChatService
 
         $disk = Storage::disk('local');
         abort_unless($disk->exists($attachment['path']), 404);
+
+        if ($thumbnail) {
+            abort_unless(in_array($attachment['mime_type'], ['image/jpeg', 'image/png', 'image/webp'], true), 404);
+            $path = app(ChatAttachmentThumbnailService::class)->path($attachment);
+            return $disk->response($path, 'preview.jpg', [
+                'Content-Type' => 'image/jpeg',
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-store',
+            ]);
+        }
 
         return $disk->download($attachment['path'], $attachment['name'], [
             'Content-Type' => $attachment['mime_type'],

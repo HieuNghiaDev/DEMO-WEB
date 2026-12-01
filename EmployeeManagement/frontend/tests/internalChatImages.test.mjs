@@ -9,10 +9,10 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { loadTypeScript } from './helpers/loadTypeScript.mjs'
 
-function previewHarness(name, fetchAttachment) {
+function previewHarness(name, fetchAttachment, fetchThumbnail = fetchAttachment) {
   const path = resolve('src/features/internal-chat', name)
   const require = createRequire(path)
-  const effects = [], refs = [], states = [], created = [], revoked = [], observations = []
+  const effects = [], refs = [], states = [], created = [], revoked = [], observations = [], downloads = []
   let stateIndex = 0, refIndex = 0, tree
   const react = {
     useImperativeHandle() {},
@@ -38,10 +38,10 @@ function previewHarness(name, fetchAttachment) {
   const code = ts.transpileModule(readFileSync(path, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText
-  compileFunction(code, ['require', 'module', 'exports', 'URL', 'IntersectionObserver'])(
+  compileFunction(code, ['require', 'module', 'exports', 'URL', 'IntersectionObserver', 'document', 'window'])(
     name => {
       if (name === 'react') return react
-      if (name === './api') return { fetchChatAttachment: fetchAttachment }
+      if (name === './api') return { fetchChatAttachment: fetchAttachment, fetchChatThumbnail: fetchThumbnail }
       if (name === './chatMentions') return loadTypeScript(resolve('src/features/internal-chat/chatMentions.ts'))
       if (name === './ChatImageViewer') return { __esModule: true, default: props => React.createElement('div', {
         'data-image-viewer': 'open', 'data-image-url': props.url,
@@ -52,6 +52,8 @@ function previewHarness(name, fetchAttachment) {
       return require(name)
     },
     module, module.exports, url, Observer,
+    { createElement: () => { const link = { click: () => downloads.push({ href: link.href, name: link.download }) }; return link } },
+    { setTimeout: callback => callback() },
   )
   const render = props => {
     stateIndex = 0
@@ -60,7 +62,7 @@ function previewHarness(name, fetchAttachment) {
     tree = module.exports.default(props)
     return renderToStaticMarkup(tree)
   }
-  return { render, effects, refs, states, created, revoked, observations, get tree() { return tree } }
+  return { render, effects, refs, states, created, revoked, observations, downloads, get tree() { return tree } }
 }
 
 function findElement(node, predicate) {
@@ -69,10 +71,12 @@ function findElement(node, predicate) {
   return React.Children.toArray(node.props.children).map(child => findElement(child, predicate)).find(Boolean)
 }
 
-test('received image automatically loads near the viewport through authenticated transport and releases its URL', async () => {
+test('received image loads only a thumbnail near the viewport and fetches the original on open', async () => {
   const requests = []
-  const blob = new Blob(['synthetic PNG'], { type: 'image/png' })
-  const run = previewHarness('ChatAttachment.tsx', async (...args) => { requests.push(args); return blob })
+  const blob = new Blob(['synthetic thumbnail'], { type: 'image/jpeg' })
+  const original = new Blob(['synthetic original PNG'], { type: 'image/png' })
+  const run = previewHarness('ChatAttachment.tsx', async (...args) => { requests.push(['original', ...args]); return original },
+    async (...args) => { requests.push(['thumbnail', ...args]); return blob })
   const props = { messageId: 6, file: { id: 1, name: 'photo.png', mime_type: 'image/png', size: 1024 } }
   assert.match(run.render(props), /画像を読み込み中/)
   run.refs[0].current = {}
@@ -83,19 +87,44 @@ test('received image automatically loads near the viewport through authenticated
   observer.callback([{ isIntersecting: true }])
   await Promise.resolve()
   assert.equal(requests.length, 1)
-  assert.deepEqual(requests[0].slice(0, 2), [6, 1])
+  assert.deepEqual(requests[0].slice(0, 3), ['thumbnail', 6, 1])
   assert.equal(observer.disconnected, true)
   assert.match(run.render(props), /<img[^>]*src="blob:synthetic-1"[^>]*alt="photo.png"/)
   assert.match(run.render(props), /画像を大きく表示/)
   assert.doesNotMatch(run.render(props), /internal-chat-attachment-row|1024 KB|1 KB/)
   const open = findElement(run.tree, node => node.props['aria-label'] === '画像を大きく表示')
   open.props.onClick()
-  assert.match(run.render(props), /data-image-viewer="open" data-image-url="blob:synthetic-1"/)
-  assert.equal(requests.length, 1)
+  await Promise.resolve()
+  assert.match(run.render(props), /data-image-viewer="open" data-image-url="blob:synthetic-2"/)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1].slice(0, 3), ['original', 6, 1])
   assert.equal(run.created[0], blob)
+  assert.equal(run.created[1], original)
+  const viewer = findElement(run.tree, node => node.props.url === 'blob:synthetic-2')
+  viewer.props.onClose()
+  assert.deepEqual(run.revoked, ['blob:synthetic-2'])
   cleanups.forEach(cleanup => cleanup?.())
-  assert.equal(requests[0][2].aborted, true)
-  assert.deepEqual(run.revoked, ['blob:synthetic-1'])
+  assert.equal(requests[0][3].aborted, true)
+  assert.deepEqual(run.revoked, ['blob:synthetic-2', 'blob:synthetic-1'])
+})
+
+test('download from a thumbnail always fetches original bytes and preserves the filename', async () => {
+  const original = new Blob(['original PNG bytes'], { type: 'image/png' })
+  let originals = 0
+  const run = previewHarness('ChatAttachment.tsx', async () => { originals++; return original },
+    async () => new Blob(['small JPEG'], { type: 'image/jpeg' }))
+  const props = { messageId: 6, file: { id: 1, name: 'original.png', mime_type: 'image/png', size: 99999 } }
+  run.render(props); run.refs[0].current = {}
+  const cleanups = run.effects.map(effect => effect())
+  run.observations[0].callback([{ isIntersecting: true }]); await Promise.resolve()
+  run.render(props)
+  findElement(run.tree, node => node.props['aria-label'] === '画像をダウンロード').props.onClick()
+  await Promise.resolve()
+  assert.equal(originals, 1)
+  assert.equal(run.created[1], original)
+  assert.deepEqual(run.downloads, [{ href: 'blob:synthetic-2', name: 'original.png' }])
+  assert.deepEqual(run.revoked, ['blob:synthetic-2'])
+  cleanups.forEach(cleanup => cleanup?.())
 })
 
 test('late image responses cannot restore a closed chat or allocate a leaked URL', async () => {
@@ -111,6 +140,23 @@ test('late image responses cannot restore a closed chat or allocate a leaked URL
   await Promise.resolve()
   assert.equal(run.created.length, 0)
   assert.equal(run.states[1], null)
+})
+
+test('a failed thumbnail leaves original viewing and downloading available without an automatic full-size fetch', async () => {
+  let originals = 0
+  const run = previewHarness('ChatAttachment.tsx', async () => { originals++; return new Blob(['original']) }, async () => { throw new Error('preview unavailable') })
+  const props = { messageId: 6, file: { id: 1, name: 'large.png', mime_type: 'image/png', size: 9000000 } }
+  run.render(props); run.refs[0].current = {}
+  const cleanups = run.effects.map(effect => effect())
+  run.observations[0].callback([{ isIntersecting: true }]); await Promise.resolve()
+  assert.match(run.render(props), /元の画像を開く/)
+  assert.equal(originals, 0)
+  findElement(run.tree, node => node.type === 'button' && node.props.children === '元の画像を開く').props.onClick()
+  await Promise.resolve()
+  assert.match(run.render(props), /data-image-viewer="open"/)
+  assert.equal(originals, 1)
+  cleanups.forEach(cleanup => cleanup?.())
+  assert.deepEqual(run.revoked, ['blob:synthetic-1'])
 })
 
 test('draft images preview locally before sending and are removed without uploading', () => {

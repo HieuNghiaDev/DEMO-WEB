@@ -37,6 +37,20 @@ class GoogleDriveService
         return $folderId;
     }
 
+    /** Workspace uses the existing credentials, but its independently configured root is enforced by its service. */
+    public function workspaceRequest(bool $write = false): PendingRequest
+    {
+        abort_unless((bool) config('services.google_drive.enabled'), 503, 'Google Drive連携が有効になっていません。');
+        abort_if($write && ! $this->writeConfigured(), 503, '接続中のGoogle Driveには書き込み権限がありません。');
+        return ($write ? $this->writeRequest() : $this->authenticatedRequest())
+            ->connectTimeout(5)->timeout(60)->withOptions(['allow_redirects' => false]);
+    }
+
+    public function workspaceCanWrite(): bool
+    {
+        return $this->writeConfigured();
+    }
+
     public function oauthAuthorizationUrl(string $state): string
     {
         $credentials = $this->oauthClientCredentials();

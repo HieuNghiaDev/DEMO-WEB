@@ -689,6 +689,10 @@ Source version độc lập hoàn toàn với `case_generated_documents.version`
 
 ## Internal chat Phase 1 — một kênh chung
 
+Kiểm tra lưu trữ/dung lượng thực tế local và volume production ngày 2026-11-29: [INTERNAL_CHAT_STORAGE_AUDIT](reviews/INTERNAL_CHAT_STORAGE_AUDIT_20261129.md). Tối ưu hiển thị/ảnh trên local sau audit: [INTERNAL_CHAT_PERFORMANCE](features/INTERNAL_CHAT_PERFORMANCE.md).
+
+Thumbnail là cache dẫn xuất private trong `storage/app/private/internal-chat-thumbnails/v1`, keyed theo path/hash của file gốc bất biến. Không thêm cột/bảng/migration; không đổi JSON attachments, UUID hay binary gốc. Cache không thay thế bản sao lưu file gốc. Nội dung và metadata lịch sử tiếp tục lưu đầy đủ như trước.
+
 - `chat_rooms`: duy nhất THEMIS_GENERAL; singleton_slot=1 với UNIQUE và fixed CHECK (SQLite dùng trigger tương đương). `office_id`/unique office-kind cũ chỉ giữ provenance/FK tương thích, không còn là scope; singleton constraint ngăn room thứ hai bất kể office. Không API chọn hoặc quản lý room.
 - `chat_messages`: FK room/user/employee, immutable original text, detected source language, JP/VI content, translation status/error/provider metadata, server timestamps. Unique `(chat_room_id, user_id, client_message_id)` chống retry/double submit; index `(chat_room_id, id)` hỗ trợ cursor pagination.
 - Bản dịch theo yêu cầu được lưu trong JSON `chat_messages.translation_provider_metadata.on_demand`, với tối đa hai khóa `ja-vi` và `ja-zh`. Mỗi cặp có revision, trạng thái và kết quả riêng. Metadata `requested_by` lưu tài khoản đã bấm dịch theo từng cặp. API chỉ hiển thị bản dịch cho tài khoản đã yêu cầu. Worker cập nhật kết quả dưới khóa của tin nhắn. Kết quả JP/VI từ các cột cũ cũng được dùng lại khi có yêu cầu.
@@ -728,3 +732,11 @@ Không thêm schema. SharedCaseDocumentRuleSeeder tạo 6 × 78 = 468 rule condi
 Migration `2026_11_27_140000_add_manual_document_metadata_and_case_grant.php` thêm `case_documents.document_code` varchar(64) nullable, `description` text nullable và unique `(case_file_id, document_code)`. Bản ghi cũ giữ null; mã được chuẩn hóa chữ hoa và kiểm tra trùng với cả document_types.code của checklist cùng hồ sơ. Unique giữ cả bản ghi xóa mềm. Thêm `case_operational_grants.add_documents` boolean default false; không nâng quyền ủy quyền cũ. Rollback tự động bị từ chối để bảo toàn dữ liệu/quyền đã ghi.
 
 CaseDocument nhập tay không có document_type_id/case_type_document_rule_id/template_item_id, is_template_generated=false; chỉ thuộc hồ sơ được chọn. Dùng lại created_at/created_by_employee_id, không thêm cột người tạo/thời gian trùng. Người tạo, người quyết định necessity và thời gian do backend ghi. request_key/request_hash nằm trong audit metadata document_collection.manual_created, dùng kiểm tra retry dưới khóa hồ sơ. Không thay master/rule/checklist đã có. Xem features/MANUAL_REQUIRED_DOCUMENTS.md.
+
+## Drive workspace v2 — 2026-11-30, local
+
+Migration `2026_11_30_100000_create_drive_workspace_operations.php` tạo `drive_workspace_operations`: root_id/target_id varchar(160), user_id nullable FK users SET NULL, actor_name snapshot, request_key UUID, action, input_hash SHA-256, marker SHA-256 unique, status pending/unknown/completed, before/result JSON nullable và timestamps. Unique (root_id, request_key), index (root_id, id). Intent được lưu trước khi gọi Drive, không giữ transaction qua network; marker dùng đối chiếu retry. Snapshot không chứa credentials/binary.
+
+Drive giữ file/folder và version gốc; không nhân bản vào Client/CaseFile hoặc checklist. Mã trong tên là nguyên văn người dùng/Drive, không do bộ đếm hồ sơ SQL cấp. Bảng chỉ có lịch sử thao tác demo, không thay thế lịch sử revision của Drive. Migration đã áp dụng MySQL local; chưa áp dụng production. Xem [DRIVE_WORKSPACE_V2](features/DRIVE_WORKSPACE_V2.md).
+
+Từ 2026-12-01, migration `2026_12_01_100000_add_drive_workspace_client_details.php` bổ sung journal.client_reference varchar(24) nullable + unique(root_id,client_reference), client_details JSON nullable (name/kana/address/prefix snapshot). Bản ghi cũ vẫn null. `drive_workspace_reference_counters` có id, root_id varchar(160), prefix varchar(2), last_number unsigned bigint, unique(root_id,prefix). Tạo folder khách mới reserve mã trong transaction chung với journal sau preflight đọc Drive; không tái sử dụng số đã cấp, không tác động case_reference_counters. Drive nhận description và tag reference/prefix, không nhân bản file. Migration down từ chối tự động để giữ reservation. Đã áp dụng local; chưa production.

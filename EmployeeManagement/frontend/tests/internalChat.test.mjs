@@ -43,6 +43,10 @@ test('chat API uses authenticated shared transport and cursor endpoints without 
   assert.equal(calls[5][2].responseType, 'blob')
   await api.requestChatTranslation(9, 'ja-zh', signal)
   assert.deepEqual(calls[6].slice(1), ['/internal-chat/messages/9/translations', { pair: 'ja-zh' }, { signal, timeout: 12_000 }])
+  await api.fetchChatThumbnail(9, 1, signal)
+  assert.equal(calls[7][1], '/internal-chat/messages/9/attachments/1/thumbnail')
+  assert.equal(calls[7][2].signal, signal)
+  assert.equal(calls[7][2].responseType, 'blob')
 })
 
 test('message merge deduplicates polling and preserves server ordering', () => {
@@ -448,7 +452,11 @@ test('visible read observations share one timer and cannot flush while hidden', 
   const reads = []
   const timers = []
   const state = {
-    queuedIds, document, list: { isConnected: true }, observing: true,
+    queuedIds, document, list: { isConnected: true,
+      getBoundingClientRect: () => ({ top: 0, bottom: 500, left: 0, right: 400 }),
+      querySelector: selector => selector.includes('"6"') ? null : ({ getBoundingClientRect: () => ({ top: selector.includes('"7"') ? 900 : 100, bottom: selector.includes('"7"') ? 950 : 150, left: 10, right: 100 }) }),
+    }, observing: true,
+    window: { innerHeight: 800, innerWidth: 1200 },
     markVisibleRead: (ids) => reads.push(ids),
     cancelQueuedRead: () => queuedIds.clear(),
   }
@@ -463,6 +471,10 @@ test('visible read observations share one timer and cannot flush while hidden', 
   assert.equal(timers[0].delay, 250)
   assert.deepEqual(reads, [])
   timers[0].callback()
+  assert.deepEqual(reads, [[2, 3, 4]])
+  queuedIds.add(6) // A virtualized row unmounted before the read timer fired.
+  queuedIds.add(7) // A mounted overscan row is outside the viewport.
+  flushVisibleReads()
   assert.deepEqual(reads, [[2, 3, 4]])
   queuedIds.add(5)
   document.visibilityState = 'hidden'
