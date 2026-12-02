@@ -6,6 +6,7 @@ import { MfaEnrollmentForm } from './MfaEnrollmentForm'
 import { RecoveryCodes } from './RecoveryCodes'
 import { VerificationCodeInput } from './VerificationCodeInput'
 import { japaneseAuthError } from './authFlow'
+import MfaPasswordResetForm from './MfaPasswordResetForm'
 import './authentication.css'
 
 export default function AuthChallengePage() {
@@ -22,6 +23,9 @@ export default function AuthChallengePage() {
   const useBackupCode = recovery && !enroll
   const HeadingIcon = restartRequired ? CircleAlert : useBackupCode ? KeyRound : ShieldCheck
   const clearOtp = () => setOtp('')
+  if (state.phase === 'password_reset_required' || state.phase === 'password_reset_done') {
+    return <MfaPasswordResetForm state={state} onSubmit={authFlow.completePasswordReset} onBack={authFlow.reset}/>
+  }
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = event.currentTarget

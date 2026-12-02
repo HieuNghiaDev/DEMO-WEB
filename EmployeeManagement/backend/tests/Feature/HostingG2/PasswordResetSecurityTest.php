@@ -79,6 +79,21 @@ class PasswordResetSecurityTest extends B21TestCase
         $this->postJson('/api/login', ['email' => $target->email, 'password' => $temporary])->assertUnprocessable();
     }
 
+    public function test_unconfirmed_mfa_setup_does_not_block_ordinary_password_reset_or_require_otp_login(): void
+    {
+        $this->manager(); $target = $this->fixtureEmployee('unconfirmed-mfa-target');
+        DB::table('account_mfa')->insert(['user_id' => $target->id, 'version' => 1,
+            'pending_ciphertext' => 'synthetic-unused-enrollment', 'confirmed_at' => null]);
+        $this->resetProof($target);
+        $temporary = $this->putJson('/api/employees/'.$target->employee_id.'/password-reset')->assertOk()->json('temporary_password');
+        $this->assertTrue(Hash::check($temporary, $target->fresh()->password));
+        $this->assertTrue($target->fresh()->must_change_password);
+        $this->flushHeaders(); $this->app['auth']->forgetGuards();
+        $this->postJson('/api/login', ['email' => $target->email, 'password' => $temporary])->assertOk()
+            ->assertJsonPath('authentication.requires_mfa', false)->assertJsonPath('user.must_change_password', true);
+        $this->assertNull(DB::table('account_mfa')->where('user_id', $target->id)->value('confirmed_at'));
+    }
+
     public static function invalidProofs(): array { return [['wrong_subject'], ['expired'], ['revoked_permission']]; }
 
     #[DataProvider('invalidProofs')]
@@ -121,7 +136,11 @@ class PasswordResetSecurityTest extends B21TestCase
         if ($kind === 'mfa') DB::table('account_mfa')->insert(['user_id' => $target->id, 'secret_ciphertext' => 'not-read',
             'version' => 1, 'confirmed_at' => now()]);
         $before = $target->password; $this->resetProof($target);
-        $this->putJson('/api/employees/'.$target->employee_id.'/password-reset')->assertStatus($kind === 'mfa' ? 409 : 403);
+        $response = $this->putJson('/api/employees/'.$target->employee_id.'/password-reset')->assertStatus($kind === 'mfa' ? 409 : 403);
+        if ($kind === 'mfa') {
+            $response->assertJsonPath('code', 'password_reset_mfa_recovery_required')->assertHeader('Cache-Control', 'no-store, private');
+            $this->assertNull(DB::table('authentication_challenges')->where('action', 'employee.reset_password')->sole()->used_at);
+        }
         $this->assertSame($before, $target->fresh()->password); $this->assertDatabaseCount('account_action_tokens', 0);
     }
 }

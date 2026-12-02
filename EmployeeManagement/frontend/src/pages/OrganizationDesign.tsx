@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import axios from 'axios'
 import {
@@ -46,6 +46,7 @@ import { getEmployeeAvatarImageUrl } from '../utils/employeeAvatar'
 import StepUpDialog from '../features/authentication/StepUpDialog'
 import EmployeeActivationInvite from '../features/authentication/EmployeeActivationInvite'
 import { AuthFailure, record } from '../features/authentication/authFlow'
+import { employeePasswordResetRejection } from '../features/authentication/employeePasswordReset'
 
 type WorkStatus = 'online' | 'working' | 'break' | 'outside' | 'offline'
 
@@ -1534,6 +1535,7 @@ function EmployeeDetailModal({
   const { requiresMfa } = useAuth()
   const [roleStepUp, setRoleStepUp] = useState<{ userId: number; roleId: number } | null>(null)
   const [resetStepUp, setResetStepUp] = useState(false)
+  const resetRejection = useRef<string | null>(null)
   const canEditRoles = roleTargetBlock === null
   const selectedRole = availableRoles.find(role => role.id === roleIds[0])
   const canSaveRoles = canManageRoles && canEditRoles && !savingRoles && !roleStepUp && roleIds.length === 1
@@ -1664,6 +1666,7 @@ function EmployeeDetailModal({
   const resetPassword = () => {
     if (resettingPassword || !employee.user_id) return
     setResetError(''); setResetSuccess(''); setTemporaryPassword('')
+    resetRejection.current = null
     if (!requiresMfa) { setResetError('この操作にはMFA登録と認証済みセッションが必要です。'); return }
     setResettingPassword(true); setResetStepUp(true)
   }
@@ -2369,7 +2372,7 @@ function EmployeeDetailModal({
                         ログインアカウントのパスワード再設定
                       </h3>
                       <p className="mt-1 text-xs leading-relaxed text-[var(--tm-text-secondary)]">
-                        仮パスワードを発行すると現在のセッションは終了し、次回ログイン時にパスワード変更が必須となります。
+                        仮パスワードを発行すると本人の現在のセッションは終了し、次回ログイン時にパスワード変更が必須となります。二段階認証は保持され、設定済みの場合は本人の認証コードも必要です。
                       </p>
 
                       <div className="mt-3">
@@ -2522,9 +2525,15 @@ function EmployeeDetailModal({
     {resetStepUp && employee.user_id && <StepUpDialog
       language="ja"
       operation={{ action: 'employee.reset_password', scope: { user_id: employee.user_id, employee_id: employee.id } }}
-      description="本人へ安全に引き渡す仮パスワードを発行します。有効期間は15分です。既存のセッションは無効になります。"
+      description="本人へ安全に引き渡す仮パスワードを発行します。有効期間は15分です。本人のセッションは無効になり、二段階認証は保持されます。"
       mutate={async () => {
-        const response = await api.put<unknown>(`/employees/${employee.id}/password-reset`, undefined, { timeout: 30_000 })
+        let response
+        try {
+          response = await api.put<unknown>(`/employees/${employee.id}/password-reset`, undefined, { timeout: 30_000 })
+        } catch (error) {
+          resetRejection.current = employeePasswordResetRejection(error)
+          throw error
+        }
         if (response.status !== 200 || !record(response.data) || typeof response.data.temporary_password !== 'string'
           || typeof response.data.expires_at !== 'string' || typeof response.data.message !== 'string') throw new AuthFailure()
         return response.data
@@ -2535,7 +2544,10 @@ function EmployeeDetailModal({
         setResetStepUp(false); setResettingPassword(false)
       }}
       onCancel={() => { setResetStepUp(false); setResettingPassword(false) }}
-      onMutationError={message => { setResetStepUp(false); setResettingPassword(false); setResetError(message) }}
+      onMutationError={message => {
+        setResetStepUp(false); setResettingPassword(false)
+        setResetError(resetRejection.current ?? message); resetRejection.current = null
+      }}
     />}
     {roleStepUp && <StepUpDialog
       language="ja"

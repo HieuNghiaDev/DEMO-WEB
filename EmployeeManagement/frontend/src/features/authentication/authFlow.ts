@@ -2,10 +2,12 @@ import type { AuthUser } from '../../contexts/AuthContext'
 
 export type AuthEndpoint = '/login' | '/mfa/login' | '/mfa/enrollment/start' | '/mfa/enrollment/confirm' | '/mfa/enrollment/opt-in' | '/mfa/disable'
   | '/mfa/step-up' | '/mfa/recovery-codes/regenerate' | '/mfa/device/change' | '/account-activation/complete'
+  | '/mfa/password-reset/complete'
 export type AuthTransport = (path: AuthEndpoint, body: Record<string, unknown>, preAuth: boolean) => Promise<{ status: number; data: unknown }>
 export type AuthSession = { user: AuthUser; token: string; authentication: { requires_mfa: boolean } }
 export type AuthPhase = 'idle' | 'submitting_password' | 'mfa_required' | 'mfa_enrollment_required'
   | 'verifying_mfa' | 'authenticated' | 'expired_or_failed' | 'recovery_codes'
+  | 'password_reset_required' | 'password_reset_done'
 export type AuthSnapshot = {
   phase: AuthPhase; busy: boolean; error: string; errorStatus?: number; challenge?: string; expiresAt?: number
   enrollment?: { secret: string; uri: string }; codes?: string[]
@@ -117,10 +119,22 @@ export class AuthFlow {
       if (revision !== this.revision) return
       if (response.status === 200) { this.finish(response.data, revision, false); return }
       if (response.status !== 202 || !record(response.data) || response.data.mfa_required !== true) throw new AuthFailure(422)
-      const next = challenge(response.data, ['login_mfa', 'login_enroll'], this.now())
-      this.set({ ...next, phase: next.purpose === 'login_mfa' ? 'mfa_required' : 'mfa_enrollment_required', busy: false, error: '' })
+      const next = challenge(response.data, ['login_mfa', 'login_enroll', 'password_reset_mfa'], this.now())
+      this.set({ ...next, phase: next.purpose === 'password_reset_mfa' ? 'password_reset_required' : next.purpose === 'login_mfa' ? 'mfa_required' : 'mfa_enrollment_required', busy: false, error: '' })
     })
     return this.snapshot.phase === 'authenticated'
+  }
+  completePasswordReset = async (input: {otp: string; password: string; password_confirmation: string}) => {
+    if (this.snapshot.phase !== 'password_reset_required') return
+    const raw = this.snapshot.challenge
+    await this.attempt('password_reset_required', async revision => {
+      const response = await this.send('/mfa/password-reset/complete', {challenge: raw, ...input}, true)
+      if (revision !== this.revision) return
+      if (response.status !== 200 || !record(response.data) || response.data.password_reset_complete !== true
+        || response.data.reauthentication_required !== true || 'token' in response.data || 'user' in response.data) throw new AuthFailure(422)
+      this.remember = false
+      this.set({phase: 'password_reset_done', busy: false, error: ''})
+    })
   }
   verify = async (input: { otp: string } | { recovery_code: string }) => {
     if (this.snapshot.phase !== 'mfa_required') return

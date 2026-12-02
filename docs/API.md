@@ -96,11 +96,13 @@ Successful response retains `message`/`temporary_password` and adds `expires_at`
 Temporary credential has128bits randomness,15-minute validity, forced password change and session revocation.
 It is returned only by the authorized mutation; no readback. A proof is single-use; uncertain handovers are not
 automatically retried. Dedicated rate limit5/min. Reset/audit/handover/proof consumption commit atomically.
-Protected Admin/legal targets403; MFA-enrolled targets409 pending a dedicated recovery contract;
+Protected Admin/legal targets403; confirmed but unusable MFA targets409; ordinary confirmed-MFA targets use the password-only recovery flow below;
 activation-pending targets422. Missing prerequisites fail closed. No real account/grant/schema changed.
 Existing legacy forced-change accounts without a managed handover retain their prior login contract.
 
 Khắc phục local 2026-12-02: baseline của vai trò `admin` bổ sung quyền explicit `employee.reset_password` bị thiếu khi chuyển sang năm vai trò. Migration `2026_12_02_100000_restore_admin_password_reset_permission.php` thêm đúng permission/pivot cho role admin hiện có, không cấp cho vai trò khác, không đổi user assignment/password/MFA. Contract reset/step-up, TTL, forced change và chặn Admin/legal/MFA target nêu trên giữ nguyên. Sau triển khai migration, frontend cần tải lại `/me` để nhận permission_names mới; vị trí thao tác: 組織設計 → nhân viên → アカウント管理 → 仮パスワードを生成. Migration đã chạy local, chưa production. Xem [ghi chú khắc phục](features/ADMIN_PASSWORD_RESET_RESTORATION.md).
+
+MFA target bị từ chối trước thay mật khẩu/proof trả thêm mã cố định `password_reset_mfa_recovery_required` trong JSON HTTP409 với no-store/private. OrganizationDesign chỉ nhận đúng cặp status409 + mã này để giải thích cần khôi phục riêng và mật khẩu chưa đổi; không hiển thị raw server message. Các lỗi mạng/timeout/409 khác vẫn dùng cảnh báo kết quả chưa xác định, không tự gửi lại. Không mở quyền reset MFA target.
 
 Typed generated-document provider failures return fixed-safe503 with `code=document_provider_unavailable`
 and random `request_id`; raw provider exception content is no longer returned. Existing authorization,
@@ -1240,3 +1242,14 @@ History từ 2026-12-01 giữ trường `operations`, bổ sung cursor `next_bef
 create_client bắt buộc client_name, client_name_kana, client_address, case_prefix (H/R/KT/M/K/Z/T/KK active). Từ 2026-12-02 nhận thêm client_region nullable tối đa 40 ký tự; bỏ trống thì suy ra từ đầu địa chỉ Nhật, không nhận diện được trả lỗi yêu cầu nhập khu vực. name/client_reference tự truyền bị 422; backend cấp mã root/type dạng R49, tạo tên `フリガナ（地域・案件種別）・顧客コード`, ví dụ `チャン チー クオン（大阪・労災）・R49`; tên gốc/địa chỉ đầy đủ giữ trong description. Các action khác không nhận các trường khách hàng. Rename folder khách đã phân loại trực tiếp dưới root phải giữ mẫu/mã/loại; các mục khác giữ rename thường. GET case_types và item.case_category `{prefix,name,reference}` nullable; reference hiển thị không gạch nối/đệm 0, vẫn đọc tag/mã R-049 cũ. Query case_prefix nhận tám prefix hoặc unclassified ở root. Pagination giữ Drive cursor; trang lọc rỗng có thể còn next_page_token. Đọc/lọc không ghi tag cũ. Xem [quy tắc chung](features/DRIVE_CUSTOMER_NAMING.md).
 
 Một request_key chỉ dùng cho cùng actor/hash/root. Intent unknown/pending được đối chiếu marker, không tự ghi lại; completed trả kết quả cũ. Feature/schema chưa bật trả 503; ngoài root trả 404; mục quy trình cũ được bảo vệ không được sửa. Không có bảo đảm compare-and-swap giữa app và người dùng Drive khi provider không trả ETag. Xem [phạm vi, an toàn và giới hạn](features/DRIVE_WORKSPACE_V2.md).
+
+
+## Admin password reset preserving employee MFA — local 2026-12-02
+
+PUT /employees/{employee}/password-reset retains permission + verified Admin session + exact fresh step-up, 15-minute one-time temporary handover and session/challenge revocation. Canonical Admin/protected legal targets remain denied. A row in account_mfa alone is not enrollment: confirmed_at=null does not block ordinary reset. Confirmed/decryptable MFA is preserved, not disabled or re-enrolled; confirmed but unusable state returns 409/password_reset_mfa_recovery_required.
+
+For a managed pending handover with confirmed MFA, POST /login with the temporary password returns 202, mfa_required=true, purpose=password_reset_mfa, challenge hex64, expires_in=300, no token/user. The challenge is bound to user/password identity and MFA version, checked against current active status and current unexpired handover at every completion. Effective lifetime is bounded by both challenge and 15-minute handover expiry.
+
+New POST /mfa/password-reset/complete (public pre-auth; same mfa-login throttle) accepts only body challenge, otp, password, password_confirmation. Password: 11..128 characters, uppercase + symbol, confirmed, different from temporary. Reject URL query, bearer/session, client user_id/is_admin/mfa_verified and recovery_code. This purpose cannot be used at /mfa/login or enrollment routes; normal login challenges cannot be used for completion.
+
+Inside the existing administration transaction, verify current handover/identity/MFA version and existing TOTP with anti-replay/account-wide attempt budget; consume challenge + handover, update hash/clear must_change_password, revoke sessions and outstanding challenges, and record required audit administration.mfa_password_reset_completed. Audit failure rolls back password, factor step, challenge and handover consumption. MFA secret/version and recovery codes are retained. Response 200 {password_reset_complete:true,reauthentication_required:true}, no-store/private, no token/user; only a separate new-password + fresh OTP login creates a business session. Existing VerifiedMfaSessions still rejects every forced-change business token. No new tables or migrations for this flow. Frontend/backend must ship together; no push/deploy authorized.

@@ -754,3 +754,6 @@ Thùng rác v2 từ 2026-12-02 cho folder có nội dung sau preflight bảo v�
 ## Phục hồi quyền reset mật khẩu Admin — local 2026-12-02
 
 Migration `2026_12_02_100000_restore_admin_password_reset_permission.php` là data migration trên permissions/role_permissions, không thêm cột hoặc bảng. Thêm duy nhất grant employee.reset_password cho role admin đã có; tạo permission nếu thiếu, chạy lại không trùng, không thay user_roles/password/MFA. Không xóa grant cũ và không cho rollback tự động. Đã áp dụng DB local; chưa production. Xem [ADMIN_PASSWORD_RESET_RESTORATION](features/ADMIN_PASSWORD_RESET_RESTORATION.md).
+
+
+MFA-preserving password reset (local 2026-12-02) reuses authentication_challenges purpose password_reset_mfa (existing varchar32), identity_hash/MFA version, expiry/attempts/used/revoked fields and account_action_tokens purpose password_reset_handover. Completion consumes the latest unexpired handover in the same transaction as password change, OTP anti-replay and required audit; no new schema. account_mfa confirmed_at distinguishes enrollment from an unfinished record. The authenticator ciphertext/version and mfa_recovery_codes remain unchanged; sessions and outstanding challenges are revoked. No real account password/MFA was changed by agent verification.

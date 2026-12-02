@@ -49,6 +49,46 @@ test('only valid OTP response completes MFA, uses the exact current challenge, a
   assert.equal(f.commits.length, 1)
   assert.deepEqual(f.flow.getSnapshot(), { phase: 'authenticated', busy: false, error: '' })
 })
+
+test('MFA password reset challenge stays pre-auth until OTP/password completion, then requires a clean login', async () => {
+  const f = fixture(required('password_reset_mfa'), {status: 200, data: {password_reset_complete: true, reauthentication_required: true}})
+  assert.equal(await f.flow.login({...credentials, remember: true}), false)
+  assert.equal(f.flow.getSnapshot().phase, 'password_reset_required')
+  await f.flow.verify({otp: '123456'})
+  assert.equal(f.calls.length, 1)
+  const input = {otp: '123456', password: 'SyntheticNew!Password', password_confirmation: 'SyntheticNew!Password'}
+  await f.flow.completePasswordReset(input)
+  assert.deepEqual(f.calls[1], {path: '/mfa/password-reset/complete', body: {challenge: raw, ...input}, preAuth: true})
+  assert.deepEqual(f.flow.getSnapshot(), {phase: 'password_reset_done', busy: false, error: ''})
+  assert.equal(f.commits.length, 0)
+  assert.equal(JSON.stringify(f.flow.getSnapshot()).includes(input.password), false)
+  f.flow.reset()
+  assert.equal(f.flow.getSnapshot().phase, 'idle')
+})
+
+test('expired or switched MFA password reset cannot send a completion or commit a late response', async () => {
+  const expired = fixture(required('password_reset_mfa'))
+  await expired.flow.login(credentials); expired.advance(300001)
+  await expired.flow.completePasswordReset({otp: '123456', password: 'x', password_confirmation: 'x'})
+  assert.equal(expired.calls.length, 1); assert.equal(expired.commits.length, 0)
+  let resolveCompletion
+  const current = fixture(required('password_reset_mfa'), () => new Promise(resolve => {resolveCompletion = resolve}))
+  await current.flow.login(credentials)
+  const pending = current.flow.completePasswordReset({otp: '123456', password: 'x', password_confirmation: 'x'})
+  current.flow.reset(); resolveCompletion({status: 200, data: {password_reset_complete: true, reauthentication_required: true}})
+  await pending
+  assert.equal(current.flow.getSnapshot().phase, 'idle'); assert.equal(current.commits.length, 0)
+})
+
+test('MFA password reset rejects a business token response and never retries an uncertain completion automatically', async () => {
+  for (const response of [{status: 200, data: {...session(true), password_reset_complete: true, reauthentication_required: true}}, new AuthFailure(0)]) {
+    const f = fixture(required('password_reset_mfa'), response)
+    await f.flow.login(credentials)
+    await f.flow.completePasswordReset({otp: '123456', password: 'x', password_confirmation: 'x'})
+    assert.equal(f.calls.length, 2); assert.equal(f.commits.length, 0)
+    assert.notEqual(f.flow.getSnapshot().phase, 'password_reset_done')
+  }
+})
 test('wrong OTP remains unauthenticated and allows a manual fresh-code retry', async () => {
   const f = fixture(required('login_mfa'), new AuthFailure(422), { status: 200, data: session(true) })
   await f.flow.login(credentials); await f.flow.verify({ otp: '000000' })

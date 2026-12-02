@@ -130,6 +130,110 @@ class MainRolesPhaseOneTest extends B21TestCase
         return $secret;
     }
 
+    private function pendingMfaPasswordReset(): array
+    {
+        $staff = $this->account('staff', 'mfa-reset');
+        $staffSecret = $this->loginAs($staff, true);
+        $mfa = DB::table('account_mfa')->where('user_id', $staff->id)->first();
+        $codes = DB::table('mfa_recovery_codes')->where('user_id', $staff->id)->get()->toArray();
+        $admin = $this->account('admin', 'mfa-reset');
+        $adminSecret = $this->loginAs($admin, true);
+        $this->travel(31)->seconds();
+        $this->postJson('/api/mfa/step-up', ['password' => self::SYNTHETIC_PASSWORD,
+            'otp' => app(Totp::class)->code($adminSecret, now()->timestamp), 'action' => 'employee.reset_password',
+            'scope' => ['user_id' => $staff->id, 'employee_id' => $staff->employee_id]])->assertOk();
+        $temporary = $this->putJson('/api/employees/'.$staff->employee_id.'/password-reset')->assertOk()->json('temporary_password');
+        $this->assertSame(0, $staff->tokens()->count());
+        $this->app['auth']->forgetGuards(); $this->flushHeaders();
+        $login = $this->postJson('/api/login', ['email' => $staff->email, 'password' => $temporary, 'remember' => true])
+            ->assertStatus(202)->assertJsonPath('purpose', 'password_reset_mfa')->assertJsonMissingPath('token')->assertJsonMissingPath('user');
+        return [$staff, $staffSecret, $temporary, $login->json('challenge'), $mfa, $codes];
+    }
+
+    public function test_mfa_employee_reset_requires_existing_otp_and_changes_password_without_issuing_session_or_rotating_mfa(): void
+    {
+        [$staff, $secret, $temporary, $challenge, $beforeMfa, $beforeCodes] = $this->pendingMfaPasswordReset();
+        $this->getJson('/api/organization')->assertUnauthorized();
+        $this->postJson('/api/mfa/login', ['challenge' => $challenge, 'otp' => app(Totp::class)->code($secret, now()->timestamp)])->assertUnprocessable();
+        $payload = ['challenge' => $challenge, 'otp' => app(Totp::class)->code($secret, now()->timestamp),
+            'password' => 'SyntheticNew!Password-2026', 'password_confirmation' => 'SyntheticNew!Password-2026'];
+        $this->postJson('/api/mfa/password-reset/complete?challenge='.$challenge, $payload)->assertUnprocessable();
+        $this->withToken('synthetic-foreign-token')->postJson('/api/mfa/password-reset/complete', $payload)->assertForbidden();
+        $this->flushHeaders(); $this->app['auth']->forgetGuards();
+        $this->postJson('/api/mfa/password-reset/complete', [...$payload, 'recovery_code' => str_repeat('a', 32)])->assertUnprocessable();
+        $this->postJson('/api/mfa/password-reset/complete', [...$payload, 'password_confirmation' => 'Mismatch!Password123'])->assertUnprocessable();
+        $this->travel(61)->seconds(); // Exercise factor verification after the HTTP validation-rate window.
+        $payload['otp'] = app(Totp::class)->code($secret, now()->timestamp);
+        $wrong = '000000';
+        while (app(Totp::class)->matchingStep($secret, $wrong, now()->timestamp, -1) !== null) $wrong = str_pad((string) ((int) $wrong + 1), 6, '0', STR_PAD_LEFT);
+        $this->postJson('/api/mfa/password-reset/complete', [...$payload, 'otp' => $wrong])->assertUnprocessable();
+        $this->assertTrue($staff->fresh()->must_change_password);
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check($temporary, $staff->fresh()->password));
+        $this->postJson('/api/mfa/password-reset/complete', $payload)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertJsonPath('password_reset_complete', true)->assertJsonPath('reauthentication_required', true)->assertJsonMissingPath('token')->assertJsonMissingPath('user');
+        $this->assertSame(0, $staff->tokens()->count());
+        $this->assertFalse($staff->fresh()->must_change_password);
+        $afterMfa = DB::table('account_mfa')->where('user_id', $staff->id)->first();
+        $this->assertSame($beforeMfa->secret_ciphertext, $afterMfa->secret_ciphertext);
+        $this->assertSame($beforeMfa->version, $afterMfa->version);
+        $this->assertEquals($beforeCodes, DB::table('mfa_recovery_codes')->where('user_id', $staff->id)->get()->toArray());
+        $this->postJson('/api/mfa/password-reset/complete', $payload)->assertUnprocessable();
+        $this->postJson('/api/login', ['email' => $staff->email, 'password' => $temporary])->assertUnprocessable();
+        $login = $this->postJson('/api/login', ['email' => $staff->email, 'password' => $payload['password']])->assertStatus(202)->assertJsonPath('purpose', 'login_mfa');
+        $this->postJson('/api/mfa/password-reset/complete', [...$payload, 'challenge' => $login->json('challenge')])->assertUnprocessable();
+        $this->travel(31)->seconds();
+        $token = $this->postJson('/api/mfa/login', ['challenge' => $login->json('challenge'), 'otp' => app(Totp::class)->code($secret, now()->timestamp)])
+            ->assertOk()->assertJsonPath('authentication.requires_mfa', true)->json('token');
+        $this->withToken($token)->getJson('/api/organization')->assertOk();
+        $audit = DB::table('security_audit_logs')->get()->toJson();
+        foreach ([$temporary, $payload['password'], $secret, $challenge] as $sensitive) $this->assertStringNotContainsString($sensitive, $audit);
+    }
+
+    public function test_mfa_password_reset_challenge_and_handover_expiry_cannot_change_password(): void
+    {
+        [$staff, $secret, $temporary, $challenge] = $this->pendingMfaPasswordReset();
+        $hash = $staff->fresh()->password;
+        $this->travel(6)->minutes();
+        $payload = ['challenge' => $challenge, 'otp' => app(Totp::class)->code($secret, now()->timestamp),
+            'password' => 'SyntheticNew!Password-2026', 'password_confirmation' => 'SyntheticNew!Password-2026'];
+        $this->postJson('/api/mfa/password-reset/complete', $payload)->assertUnprocessable();
+        $this->travel(8)->minutes();
+        $next = $this->postJson('/api/login', ['email' => $staff->email, 'password' => $temporary])->assertStatus(202)->json('challenge');
+        $this->travel(2)->minutes();
+        $this->postJson('/api/mfa/password-reset/complete', [...$payload, 'challenge' => $next, 'otp' => app(Totp::class)->code($secret, now()->timestamp)])->assertUnprocessable();
+        $this->assertSame($hash, $staff->fresh()->password);
+        $this->assertTrue($staff->fresh()->must_change_password);
+        $this->assertSame(0, $staff->tokens()->count());
+    }
+
+    public function test_mfa_password_reset_audit_failure_rolls_back_password_otp_and_handover(): void
+    {
+        [$staff, $secret, , $challenge] = $this->pendingMfaPasswordReset();
+        $hash = $staff->fresh()->password;
+        $step = DB::table('account_mfa')->where('user_id', $staff->id)->value('last_step');
+        \Illuminate\Support\Facades\Schema::drop('security_audit_logs'); // Fault injection on SQLite RAM only.
+        $this->postJson('/api/mfa/password-reset/complete', ['challenge' => $challenge,
+            'otp' => app(Totp::class)->code($secret, now()->timestamp), 'password' => 'SyntheticNew!Password-2026',
+            'password_confirmation' => 'SyntheticNew!Password-2026'])->assertStatus(500);
+        $this->assertSame($hash, $staff->fresh()->password);
+        $this->assertSame($step, DB::table('account_mfa')->where('user_id', $staff->id)->value('last_step'));
+        $this->assertNull(DB::table('account_action_tokens')->where('user_id', $staff->id)->where('purpose', 'password_reset_handover')->sole()->used_at);
+    }
+
+    public function test_mfa_password_reset_stale_identity_is_rejected_without_changing_credentials(): void
+    {
+        [$staff, $secret, , $challenge] = $this->pendingMfaPasswordReset();
+        $hash = $staff->fresh()->password;
+        $staff->fresh()->forceFill(['email' => 'changed-identity@example.test'])->save();
+        $this->postJson('/api/mfa/password-reset/complete', ['challenge' => $challenge,
+            'otp' => app(Totp::class)->code($secret, now()->timestamp), 'password' => 'SyntheticNew!Password-2026',
+            'password_confirmation' => 'SyntheticNew!Password-2026'])->assertUnprocessable();
+        $this->assertSame($hash, $staff->fresh()->password);
+        $this->assertTrue($staff->fresh()->must_change_password);
+        $this->assertSame(0, $staff->tokens()->count());
+        $this->assertNull(DB::table('account_action_tokens')->where('user_id', $staff->id)->where('purpose', 'password_reset_handover')->sole()->used_at);
+    }
+
     #[DataProvider('roles')]
     public function test_role_login_and_operational_boundaries(string $role): void
     {

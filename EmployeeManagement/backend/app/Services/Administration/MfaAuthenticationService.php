@@ -20,9 +20,9 @@ final class MfaAuthenticationService
     public function loginChallenge(User $user, bool $remember): array
     {
         return $this->guard->run(function () use ($user, $remember): array {
-            $user = $this->active($user->id);
+            $user = $this->active($user->id, true);
             $state = DB::table('account_mfa')->where('user_id', $user->id)->first();
-            $purpose = $state?->confirmed_at ? 'login_mfa' : 'login_enroll';
+            $purpose = $user->must_change_password ? 'password_reset_mfa' : ($state?->confirmed_at ? 'login_mfa' : 'login_enroll');
             $raw = $this->challenge($user, $purpose, (int) ($state?->version ?? 0), $remember);
             return ['mfa_required' => true, 'purpose' => $purpose, 'challenge' => $raw, 'expires_in' => 300];
         }, $user);
@@ -142,6 +142,27 @@ final class MfaAuthenticationService
         });
     }
 
+    /** A password-bound reset challenge + the existing authenticator changes only the password, never logs in. */
+    public function completePasswordReset(#[SensitiveParameter] string $raw, #[SensitiveParameter] string $otp, #[SensitiveParameter] string $password): array
+    {
+        return $this->attempt($raw, ['password_reset_mfa'], function (User $user, object $challenge) use ($otp, $password): array|false {
+            if (Hash::check($password, $user->password)) {
+                throw ValidationException::withMessages(['password' => '新しいパスワードは仮パスワードと異なるものを指定してください。']);
+            }
+            if (! $this->acceptOtp($user, $otp)) return false;
+            $this->consumeChallenge($challenge);
+            $handover = DB::table('account_action_tokens')->where('user_id', $user->id)
+                ->where('purpose', EmployeePasswordReset::PURPOSE)->latest('id')->first();
+            if (! $handover || DB::table('account_action_tokens')->where('id', $handover->id)
+                ->whereNull('used_at')->whereNull('revoked_at')->where('expires_at', '>', now())
+                ->update(['used_at' => now(), 'updated_at' => now()]) !== 1) $this->invalid();
+            $user->forceFill(['password' => Hash::make($password), 'must_change_password' => false])->save();
+            $user->revokeSessions();
+            $this->record($user, 'administration.mfa_password_reset_completed');
+            return ['password_reset_complete' => true, 'reauthentication_required' => true];
+        });
+    }
+
     public function stepUp(User $user, #[SensitiveParameter] string $password, #[SensitiveParameter] string $otp, string $action, array $scope): array
     {
         abort_unless(in_array($action, VerifiedMfaSessions::ACTIONS, true), 403);
@@ -248,7 +269,7 @@ final class MfaAuthenticationService
             $this->invalid();
         }
         $result = $this->guard->run(function () use ($user, $hash, $purposes, $work): array|false {
-            $user = $this->active($user->id);
+            $user = $this->active($user->id, $purposes === ['password_reset_mfa']);
             $challenge = DB::table('authentication_challenges')->where('secret_hash', $hash)->lockForUpdate()->first();
             $state = DB::table('account_mfa')->where('user_id', $user->id)->first();
             if (! $challenge || (int) $challenge->user_id !== $user->id || ! in_array($challenge->purpose, $purposes, true) || $challenge->used_at || $challenge->revoked_at
@@ -267,10 +288,11 @@ final class MfaAuthenticationService
         return $result;
     }
 
-    private function active(int $id): User
+    private function active(int $id, bool $allowPasswordReset = false): User
     {
         $user = User::whereKey($id)->lockForUpdate()->first();
-        if (! $user || ! AdminCapabilities::active($user) || $user->must_change_password || ! $user->employee) {
+        if (! $user || ! AdminCapabilities::active($user) || ! $user->employee
+            || ($user->must_change_password && ! ($allowPasswordReset && EmployeePasswordReset::pendingMfaReset($user)))) {
             $this->invalid();
         }
         return $user;

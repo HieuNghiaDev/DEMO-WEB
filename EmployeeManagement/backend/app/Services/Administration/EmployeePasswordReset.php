@@ -32,9 +32,14 @@ final class EmployeePasswordReset
             abort_if(AdminCapabilities::isCanonicalAdmin($target) || AdminCapabilities::isProtectedLegalSubject($target), 403,
                 '保護されたアカウントには、承認済みの専用復旧手続きが必要です。');
             abort_if($target->activation_required, 422, '有効化待ちのアカウントには招待を利用してください。');
-            // B24 deliberately disallows forced-password business login. Do not strand an enrolled target.
-            abort_if(Schema::hasTable('account_mfa') && DB::table('account_mfa')->where('user_id', $target->id)->exists(), 409,
-                'MFAアカウントには、承認済みの専用復旧手続きが必要です。');
+            // Only a confirmed, decryptable authenticator can survive the password-only recovery path.
+            if (Schema::hasTable('account_mfa') && DB::table('account_mfa')->where('user_id', $target->id)->whereNotNull('confirmed_at')->exists()
+                && ! self::confirmedMfa($target)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                    'code' => 'password_reset_mfa_recovery_required',
+                    'message' => '二段階認証の設定を確認できません。専用のアカウント復旧手続きが必要です。パスワードは変更されていません。',
+                ], 409)->header('Cache-Control', 'no-store, private'));
+            }
             $scope = ['user_id' => $target->id, 'employee_id' => $subject->id];
             $this->authentication->consumeMutation($actor, self::ACTION, $scope);
             $temporary = 'Aa!'.bin2hex(random_bytes(16));
@@ -49,6 +54,22 @@ final class EmployeePasswordReset
             $target->revokeSessions();
             return ['temporary_password' => $temporary, 'expires_at' => $expires->toIso8601String()];
         }, $target, 'administration.password_reset', $actor, true);
+    }
+
+    public static function pendingMfaReset(User $user): bool
+    {
+        return $user->must_change_password && self::pendingExpiry($user) instanceof CarbonImmutable
+            && ! AdminCapabilities::isCanonicalAdmin($user) && ! AdminCapabilities::isProtectedLegalSubject($user)
+            && self::confirmedMfa($user);
+    }
+
+    private static function confirmedMfa(User $user): bool
+    {
+        $state = DB::table('account_mfa')->where('user_id', $user->id)->first();
+        if (! $state?->confirmed_at || ! $state->secret_ciphertext) return false;
+        try {
+            return preg_match('/^[A-Z2-7]{32}$/D', \Illuminate\Support\Facades\Crypt::decryptString($state->secret_ciphertext)) === 1;
+        } catch (\Throwable) { return false; }
     }
 
     /** null = no managed handover; false = invalid; otherwise cap every temporary session to this deadline. */

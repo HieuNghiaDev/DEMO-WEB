@@ -16,7 +16,7 @@ class MfaController extends Controller
     {
         // Secrets are never accepted from a URL, even if a POST body is also present.
         abort_if($request->query->count() > 0, 422, 'POST body is required.');
-        if (in_array($request->path(), ['api/mfa/enrollment/start', 'api/mfa/enrollment/confirm', 'api/mfa/login'], true)) {
+        if (in_array($request->path(), ['api/mfa/enrollment/start', 'api/mfa/enrollment/confirm', 'api/mfa/login', 'api/mfa/password-reset/complete'], true)) {
             // A password-bound pre-auth challenge is not completed in another account's session.
             abort_if($request->bearerToken() !== null || $request->user() !== null, 403, 'Use a clean pre-authentication request.');
         }
@@ -41,6 +41,18 @@ class MfaController extends Controller
             'otp' => ['nullable', 'required_without:recovery_code', 'prohibits:recovery_code', 'string', 'regex:/^[0-9]{6}$/D'],
             'recovery_code' => ['nullable', 'required_without:otp', 'prohibits:otp', 'string', 'regex:/^[a-f0-9]{32}$/D']]);
         return response()->json($this->mfa->verifyLogin($data['challenge'], $data['otp'] ?? null, $data['recovery_code'] ?? null))->header('Cache-Control', 'no-store, private');
+    }
+
+    public function completePasswordReset(Request $request): JsonResponse
+    {
+        $data = $this->validateInput($request, [
+            'challenge' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+            'otp' => ['required', 'string', 'regex:/^[0-9]{6}$/D'],
+            'password' => ['required', 'string', 'confirmed', 'max:128', \Illuminate\Validation\Rules\Password::min(11)->symbols(), 'regex:/[A-Z]/'],
+            'recovery_code' => ['prohibited'],
+        ]);
+        return response()->json($this->mfa->completePasswordReset($data['challenge'], $data['otp'], $data['password']))
+            ->header('Cache-Control', 'no-store, private');
     }
 
     public function stepUp(Request $request): JsonResponse

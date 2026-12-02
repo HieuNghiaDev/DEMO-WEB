@@ -42,6 +42,7 @@ Route::post('/account-activation/complete', [\App\Http\Controllers\Api\AccountAc
 Route::post('/mfa/enrollment/start', [\App\Http\Controllers\Api\MfaController::class, 'start'])->middleware('throttle:mfa-enroll-start');
 Route::post('/mfa/enrollment/confirm', [\App\Http\Controllers\Api\MfaController::class, 'confirm'])->middleware('throttle:mfa-enroll-confirm');
 Route::post('/mfa/login', [\App\Http\Controllers\Api\MfaController::class, 'login'])->middleware('throttle:mfa-login');
+Route::post('/mfa/password-reset/complete', [\App\Http\Controllers\Api\MfaController::class, 'completePasswordReset'])->middleware('throttle:mfa-login');
 
 // Avatar URLs are embedded directly in <img> elements, so they cannot attach
 // the bearer token. Versioned URLs are public and contain no profile metadata.
