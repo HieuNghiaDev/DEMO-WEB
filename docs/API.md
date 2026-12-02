@@ -100,6 +100,8 @@ Protected Admin/legal targets403; MFA-enrolled targets409 pending a dedicated re
 activation-pending targets422. Missing prerequisites fail closed. No real account/grant/schema changed.
 Existing legacy forced-change accounts without a managed handover retain their prior login contract.
 
+Khắc phục local 2026-12-02: baseline của vai trò `admin` bổ sung quyền explicit `employee.reset_password` bị thiếu khi chuyển sang năm vai trò. Migration `2026_12_02_100000_restore_admin_password_reset_permission.php` thêm đúng permission/pivot cho role admin hiện có, không cấp cho vai trò khác, không đổi user assignment/password/MFA. Contract reset/step-up, TTL, forced change và chặn Admin/legal/MFA target nêu trên giữ nguyên. Sau triển khai migration, frontend cần tải lại `/me` để nhận permission_names mới; vị trí thao tác: 組織設計 → nhân viên → アカウント管理 → 仮パスワードを生成. Migration đã chạy local, chưa production. Xem [ghi chú khắc phục](features/ADMIN_PASSWORD_RESET_RESTORATION.md).
+
 Typed generated-document provider failures return fixed-safe503 with `code=document_provider_unavailable`
 and random `request_id`; raw provider exception content is no longer returned. Existing authorization,
 validation and404 behavior remain. See `security/HOSTING_G2_REMEDIATION_REPORT.md`.

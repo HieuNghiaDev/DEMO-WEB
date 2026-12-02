@@ -31,7 +31,7 @@ final class MainRoles
     {
         return match ($name) {
             'admin' => array_values(array_unique([...self::PERSONAL, ...self::CASE_WORK, ...self::PROFESSIONAL,
-                ...AdminCapabilities::ESSENTIAL, 'employee.update', 'settings.manage', 'case.assign', 'case.delete',
+                ...AdminCapabilities::ESSENTIAL, 'employee.update', 'employee.reset_password', 'settings.manage', 'case.assign', 'case.delete',
                 'document.delete', 'task.view_all', 'task.delete', 'attendance.view_all', 'attendance.export_all',
                 'attendance.update_all', 'interpretation.view_costs'])),
             'lawyer' => [...self::PERSONAL, ...self::CASE_WORK, ...self::PROFESSIONAL, 'case.assign', 'case.delete',

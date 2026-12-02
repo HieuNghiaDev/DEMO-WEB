@@ -46,6 +46,54 @@ class MainRolesPhaseOneTest extends B21TestCase
         return Role::where('name', $role)->sole();
     }
 
+    public function test_admin_can_reset_staff_password_using_real_login_step_up_and_forced_change(): void
+    {
+        $admin = $this->account('admin', 'password-reset');
+        $staff = $this->account('staff', 'password-reset');
+        $staff->createToken('synthetic-old-staff-session');
+        $secret = $this->loginAs($admin, true);
+        $this->assertTrue($admin->hasPermission('employee.reset_password'));
+        foreach (['lawyer', 'legal_assistant', 'staff', 'part_time'] as $name) {
+            $this->assertNotContains('employee.reset_password', MainRoles::baseline($name));
+        }
+        $this->getJson('/api/me')->assertOk()->assertJsonFragment(['employee.reset_password']);
+        $endpoint = '/api/employees/'.$staff->employee_id.'/password-reset';
+        $this->putJson($endpoint)->assertForbidden();
+        $this->travel(31)->seconds();
+        $this->postJson('/api/mfa/step-up', ['password' => self::SYNTHETIC_PASSWORD,
+            'otp' => app(Totp::class)->code($secret, now()->timestamp), 'action' => 'employee.reset_password',
+            'scope' => ['user_id' => $staff->id, 'employee_id' => $staff->employee_id]])->assertOk();
+        $temporary = $this->putJson($endpoint)->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json('temporary_password');
+        $this->assertTrue($staff->fresh()->must_change_password);
+        $this->assertSame(0, $staff->tokens()->count());
+        $this->putJson($endpoint)->assertForbidden(); // The fresh proof is single use.
+        $this->app['auth']->forgetGuards(); $this->flushHeaders();
+        $login = $this->postJson('/api/login', ['email' => $staff->email, 'password' => $temporary])->assertOk();
+        $this->withToken($login->json('token'))->getJson('/api/organization')->assertForbidden();
+        $this->putJson('/api/password', ['current_password' => $temporary,
+            'password' => 'SyntheticNew!Password-2026', 'password_confirmation' => 'SyntheticNew!Password-2026'])->assertOk();
+        $this->assertFalse($staff->fresh()->must_change_password);
+        $this->app['auth']->forgetGuards(); $this->flushHeaders();
+        $this->postJson('/api/login', ['email' => $staff->email, 'password' => 'SyntheticNew!Password-2026'])->assertOk();
+    }
+
+    public function test_existing_admin_permission_migration_adds_only_reset_grant_and_is_repeatable(): void
+    {
+        $admin = $this->role('admin');
+        $permission = DB::table('permissions')->where('name', 'employee.reset_password')->value('id');
+        DB::table('role_permissions')->where('role_id', $admin->id)->where('permission_id', $permission)->delete();
+        $before = DB::table('role_permissions')->orderBy('role_id')->orderBy('permission_id')->get()->toArray();
+        $users = DB::table('user_roles')->orderBy('user_id')->orderBy('role_id')->get()->toArray();
+        $migration = require database_path('migrations/2026_12_02_100000_restore_admin_password_reset_permission.php');
+        $migration->up(); $migration->up();
+        $this->assertSame(1, DB::table('role_permissions')->where('role_id', $admin->id)->where('permission_id', $permission)->count());
+        $after = DB::table('role_permissions')->whereNot(fn ($q) => $q->where('role_id', $admin->id)->where('permission_id', $permission))
+            ->orderBy('role_id')->orderBy('permission_id')->get()->toArray();
+        $this->assertEquals($before, $after);
+        $this->assertEquals($users, DB::table('user_roles')->orderBy('user_id')->orderBy('role_id')->get()->toArray());
+        MainRoles::install(); // Corrected grants remain compatible with the role installer.
+    }
+
     private function loginAs(User $user, bool $mfa): ?string
     {
         $this->app['auth']->forgetGuards();
