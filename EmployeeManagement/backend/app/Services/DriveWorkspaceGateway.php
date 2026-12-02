@@ -63,6 +63,26 @@ final class DriveWorkspaceGateway
         return $this->upload(null, $meta, $file);
     }
 
+    /** Customer picker needs names and IDs only, not capabilities, revisions or document metadata. */
+    public function customerFolders(string $parent, ?string $page = null, string $search = ''): array
+    {
+        $q = "'".$this->id($parent)."' in parents and trashed = false and mimeType = '".self::FOLDER."'";
+        if ($search !== '') $q .= " and name contains '".$this->literal($search)."'";
+        $data = $this->data($this->request()->timeout(15)->get(self::BASE, [
+            'q' => $q, 'fields' => 'nextPageToken,incompleteSearch,files(id,name,mimeType,parents,trashed)',
+            'pageSize' => 100, 'pageToken' => $page, 'orderBy' => 'name',
+            'supportsAllDrives' => 'true', 'includeItemsFromAllDrives' => 'true',
+        ]));
+        abort_unless(is_array($data['files'] ?? null) && ! ($data['incompleteSearch'] ?? false), 503, 'Driveの顧客一覧を取得できませんでした。');
+        $clients = [];
+        foreach ($data['files'] as $file) {
+            abort_unless(($file['parents'] ?? []) === [$parent], 503, '顧客フォルダーの保存先を確認できません。');
+            if (($file['mimeType'] ?? '') !== self::FOLDER || ($file['trashed'] ?? false)) continue;
+            $clients[] = ['id' => $this->id($file['id'] ?? ''), 'name' => $file['name'], 'name_kana' => null];
+        }
+        return ['clients' => $clients, 'next_page_token' => $data['nextPageToken'] ?? null];
+    }
+
     public function update(array $file, array $metadata, ?UploadedFile $upload = null): array
     {
         $headers = ! empty($file['_etag']) ? ['If-Match' => $file['_etag']] : [];

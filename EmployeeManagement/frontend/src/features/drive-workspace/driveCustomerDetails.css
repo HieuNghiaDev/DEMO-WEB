@@ -1,0 +1,28 @@
+.drive-customer-layer { display: flex; justify-content: flex-end; }
+.drive-customer-backdrop { position: absolute; inset: 0; background: rgb(0 0 0 / 55%); }
+.drive-customer-drawer { position: relative; display: flex; flex-direction: column; width: min(620px, 100%); height: 100dvh; background: var(--tm-surface); color: var(--tm-text-primary); border-left: 1px solid var(--tm-border); }
+.drive-customer-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px; border-bottom: 1px solid var(--tm-border); }
+.drive-customer-header > div { min-width: 0; }
+.drive-customer-header h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.drive-customer-header p { margin: 6px 0 0; font-size: 13px; color: var(--tm-text-secondary); overflow-wrap: anywhere; }
+.drive-customer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 20px; }
+.drive-customer-body h3 { margin: 24px 0 8px; font-size: 13px; font-weight: 700; color: var(--tm-text-secondary); }
+.drive-customer-info { margin: 0; }
+.drive-customer-info > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; padding: 13px 0; border-bottom: 1px solid var(--tm-border); font-size: 14px; }
+.drive-customer-info dt { color: var(--tm-text-secondary); }
+.drive-customer-info dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.drive-customer-info code { font-size: 12px; }
+.drive-customer-memo { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.8; }
+.drive-customer-form { display: flex; flex-direction: column; gap: 16px; padding-top: 20px; }
+.drive-customer-form .drive-v2-client-grid { grid-template-columns: minmax(0, 1fr); }
+.drive-customer-hint { color: var(--tm-text-secondary); font-size: 12px; line-height: 1.7; margin-top: 12px; }
+.drive-customer-error { color: var(--tm-danger); padding: 14px 0; display: grid; gap: 8px; font-size: 13px; }
+.drive-customer-notice { color: var(--tm-success); font-size: 13px; padding-top: 14px; }
+.drive-customer-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--tm-border); padding: 16px 24px max(16px, env(safe-area-inset-bottom)); }
+.drive-customer-footer > a { margin-right: auto; }
+@media (max-width: 480px) {
+  .drive-customer-header { padding: 16px; }
+  .drive-customer-body { padding: 0 16px 16px; }
+  .drive-customer-info > div { grid-template-columns: 88px minmax(0, 1fr); gap: 12px; }
+  .drive-customer-footer { padding-inline: 16px; }
+}

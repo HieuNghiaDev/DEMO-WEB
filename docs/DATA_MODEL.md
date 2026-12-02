@@ -717,6 +717,8 @@ Migration: `2026_11_25_120000_create_quick_history_entries_table.php`.
 
 client_linked giữ nguyên khi client_id bị null do khách hàng bị xóa, để bản ghi từng gắn khách hàng không bị chuyển thành lịch sử dùng chung. Snapshot người tạo được giữ khi tài khoản bị xóa. Không có quy trình tự động tạo khách hàng từ tên tự nhập; nội dung lịch sử không thay đổi task, trạng thái hồ sơ hoặc tài liệu.
 
+Migration `2026_12_01_150000_link_quick_history_to_drive_customers.php` bổ sung drive_root_id/drive_folder_id varchar(160) nullable, index (drive_root_id,drive_folder_id,occurred_at), không sửa hay tự map bản ghi cũ. client_name tiếp tục là snapshot tên folder lúc ghi, liên kết dùng Drive ID bền vững qua đổi tên. client_linked vẫn chỉ biểu thị liên kết SQL cũ; Drive entry có client_id null nhưng không được lọt vào nhánh ghi chú tên tự nhập. Chỉ người case.view trên root demo hiện tại, feature bật mới thấy entry Drive. Không có FK đến Drive hoặc đồng bộ xóa cascade. Down từ chối tự rollback để bảo toàn liên kết. Đã áp dụng đúng migration này trên MySQL local, giữ nguyên hai lịch sử cũ; chưa production.
+
 ## Mã hồ sơ theo loại — 2026-11-27
 
 Migration 2026_11_27_120000_add_case_category_reference_numbers.php thêm case_types.reference_prefix varchar(2) nullable và case_reference_counters(prefix PK, last_number unsigned bigint). R/KT giữ ID, cây subtype và liên kết document rules hiện có; bổ sung sáu loại gốc còn thiếu. Migration không sửa case_files, không đổi mã CASE cũ, không đổi loại 在留・入管 hoặc 労働問題 cũ.
@@ -735,8 +737,16 @@ CaseDocument nhập tay không có document_type_id/case_type_document_rule_id/t
 
 ## Drive workspace v2 — 2026-11-30, local
 
+Quy tắc tên từ 2026-12-02 thêm client_region vào client_details JSON của intent mới, không thêm schema. Reference mới R49, KT1… dùng cùng counter số nguyên cũ; reader nhận cả mã/tag R-049 và số đã reserve. Sáu rename theo kế hoạch chỉ ghi audit mới, không sửa counter/reservation/QuickHistory snapshot cũ. Xem [DRIVE_CUSTOMER_NAMING](features/DRIVE_CUSTOMER_NAMING.md).
+
+Drawer khách hàng v2 dùng metadata Drive hiện tại (description và tên chuẩn); `customer_info` chỉ là DTO, không phải bảng mới. Action `update_client` sử dụng drive_workspace_operations hiện có, lưu before/result cho tên và description, giữ nguyên intent client_details, counter và QuickHistory snapshots. Không có migration cho thay đổi này.
+
 Migration `2026_11_30_100000_create_drive_workspace_operations.php` tạo `drive_workspace_operations`: root_id/target_id varchar(160), user_id nullable FK users SET NULL, actor_name snapshot, request_key UUID, action, input_hash SHA-256, marker SHA-256 unique, status pending/unknown/completed, before/result JSON nullable và timestamps. Unique (root_id, request_key), index (root_id, id). Intent được lưu trước khi gọi Drive, không giữ transaction qua network; marker dùng đối chiếu retry. Snapshot không chứa credentials/binary.
+
+Lịch sử chi tiết từ 2026-12-01 dùng lại before/result JSON và timestamps, không thêm schema. Intent create/upload có target_id là parent; ID mục mới nằm trong result.item.id khi xác nhận thành công. Intent mới bổ sung before.ancestor_ids (target rồi các ancestor đến root) và before.ancestor_path (id/name từ root đến target), do server ghi sau kiểm tra containment. Lịch sử folder gồm cả thao tác trên mọi file/folder con theo vị trí sự kiện; lịch sử file chỉ gồm file đó. Nhật ký cũ không sửa lại: ghép parent snapshot, đọc metadata còn thiếu khi cần, không suy đoán parent mâu thuẫn hoặc đã mất. Phân trang cursor id theo root (10/trang).
 
 Drive giữ file/folder và version gốc; không nhân bản vào Client/CaseFile hoặc checklist. Mã trong tên là nguyên văn người dùng/Drive, không do bộ đếm hồ sơ SQL cấp. Bảng chỉ có lịch sử thao tác demo, không thay thế lịch sử revision của Drive. Migration đã áp dụng MySQL local; chưa áp dụng production. Xem [DRIVE_WORKSPACE_V2](features/DRIVE_WORKSPACE_V2.md).
 
 Từ 2026-12-01, migration `2026_12_01_100000_add_drive_workspace_client_details.php` bổ sung journal.client_reference varchar(24) nullable + unique(root_id,client_reference), client_details JSON nullable (name/kana/address/prefix snapshot). Bản ghi cũ vẫn null. `drive_workspace_reference_counters` có id, root_id varchar(160), prefix varchar(2), last_number unsigned bigint, unique(root_id,prefix). Tạo folder khách mới reserve mã trong transaction chung với journal sau preflight đọc Drive; không tái sử dụng số đã cấp, không tác động case_reference_counters. Drive nhận description và tag reference/prefix, không nhân bản file. Migration down từ chối tự động để giữ reservation. Đã áp dụng local; chưa production.
+
+Thùng rác v2 từ 2026-12-02 cho folder có nội dung sau preflight bảo vệ cả cây. Vẫn chỉ journal trash/restore ở ID folder cha, không sinh bản ghi trash giả cho từng file con, không xóa Client/CaseFile/QuickHistory hoặc counter. Không có migration mới.

@@ -34,6 +34,18 @@ $service->root($actor);
 $manifestPath = 'qa/drive-workspace-smoke.json';
 $disk = Storage::disk('local');
 try {
+    if ($mode === 'benchmark-customers') {
+        $results = [];
+        foreach (['previous_listing', 'catalog_cold', 'catalog_warm'] as $step) {
+            $start = hrtime(true);
+            $result = $step === 'previous_listing' ? $service->listing($actor, null, null, '', false)
+                : $service->customerChoices($actor, refresh: $step === 'catalog_cold');
+            $results[$step] = ['milliseconds' => round((hrtime(true) - $start) / 1e6, 2),
+                'items' => count($result['clients'] ?? $result['items'])];
+        }
+        echo json_encode($results, JSON_PRETTY_PRINT)."\n";
+        exit(0);
+    }
     if ($mode === 'inspect') {
         $page = $service->listing($actor, null, null, '', false);
         echo json_encode(['root_id' => $page['root_id'], 'root_name' => $page['folder']['name'],
@@ -90,7 +102,10 @@ try {
         $manifest = json_decode($disk->get($manifestPath), true, flags: JSON_THROW_ON_ERROR);
         if ($manifest['root'] !== $expectedRoot) throw new RuntimeException('Manifest root mismatch.');
         $folder = $service->detail($actor, $manifest['folder']);
-        $syntheticName = str_starts_with($folder['name'], 'QA Drive v2 ') || (($manifest['numbered_customer'] ?? false) && preg_match('/^R-\d+ QA Drive v2 /', $folder['name']));
+        $numberedOperation = \App\Models\DriveWorkspaceOperation::where('root_id', $expectedRoot)->where('action', 'create_client')
+            ->where('result->item->id', $folder['id'])->latest('id')->first();
+        $syntheticName = str_starts_with($folder['name'], 'QA Drive v2 ') || (($manifest['numbered_customer'] ?? false)
+            && str_starts_with($numberedOperation?->client_details['client_name'] ?? '', 'QA Drive v2 '));
         if ($folder['name'] !== $manifest['name'] || ! $syntheticName) throw new RuntimeException('Synthetic folder identity mismatch.');
         if ($folder['trashed']) { echo "Synthetic folder is already in Drive trash.\n"; exit(0); }
         foreach (array_reverse($manifest['items']) as $id) {

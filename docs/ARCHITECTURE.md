@@ -658,6 +658,12 @@ MessageList dùng cửa sổ theo vị trí cuộn, tối đa 80 row được mo
 
 Sidebar dẫn tới `/quick-history`, dùng MainLayout và các thành phần UI dùng chung. Module frontend `src/features/quick-history` cung cấp danh sách, tìm tên/nội dung, bộ lọc người thêm/ngày sự việc và form thêm. API `QuickHistoryController` lưu `QuickHistoryEntry` trong MySQL; tác giả/thời gian thêm được xác định ở backend. Tên tự nhập là bản ghi lịch sử dùng chung, không tạo Client. Khi chọn Client hiện có, cả gợi ý và lịch sử đều áp dụng `CaseAccessService::clientsVisibleTo` cùng quyền case.view. Việc thêm lịch sử không cấp quyền hoặc thay đổi hồ sơ/task/tài liệu. Danh sách tải lại khi tạo thành công hoặc bấm làm mới; không có polling nền.
 
+Từ 2026-12-01, form Quick History chọn khách từ folder trực tiếp dưới root demo v2 qua DriveWorkspaceService; lưu drive_root_id/drive_folder_id và client_name snapshot trong DB, link mở đúng folder trong demo v2. Không tạo file ghi chú trên Drive. Mọi liên kết được backend xác nhận là folder sống, trực tiếp dưới root cấu hình và dùng cùng quyền active User/Employee + case.view. Entry Drive chỉ được đọc trên root hiện tại khi feature bật; legacy Client SQL và ghi chú tên tự nhập giữ quy tắc cũ, không tự map tên. Xem [QUICK_HISTORY_DRIVE_CUSTOMERS](features/QUICK_HISTORY_DRIVE_CUSTOMERS.md).
+
+Picker dùng customerChoices/customerFolders riêng với cache server 60 giây và metadata tối giản. useDriveCustomerDirectory tải catalog sau feed, giữ tên/ID trong bộ nhớ của trang theo user và lọc tại máy khi gõ; không dùng listing toàn bộ Drive hay gọi API theo từng từ khóa. Khi tạo note, backend tiếp tục xác nhận trực tiếp Drive. Không đổi schema trong tối ưu này.
+
+Quy tắc chung tên folder khách Drive owner chốt 2026-12-02 là `フリガナ（地域・案件種別）・顧客コード`; implementation tại DriveWorkspaceClientFolders và frontend clientFields, rename khách tại root kiểm tra cùng mã/loại. Đọc [DRIVE_CUSTOMER_NAMING](features/DRIVE_CUSTOMER_NAMING.md) trước khi đổi logic đặt tên/hiển thị mã này. Không áp lên tên file hoặc bộ mã CaseFile cũ.
+
 ## Đăng ký hồ sơ theo loại — 2026-11-27
 
 NewCaseDialog hiển thị 8 loại từ case-types và preview PREFIX-… + tên khách; không lấy số tiếp theo bằng request đọc. Khi xác nhận tạo, CaseFileController gọi CaseReferenceNumber trong cùng transaction với client/case/audit. Khóa case_reference_counters theo prefix tuần tự hóa các lượt cấp số cùng loại. Danh sách/workspace tiếp tục dùng reference_number trả từ API và ID nội bộ để điều hướng. Không đổi quy trình tài liệu, task, phê duyệt hoặc Google Drive.

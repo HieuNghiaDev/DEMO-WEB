@@ -34,6 +34,32 @@ test('Drive v2 uses authenticated transport, exact names, cursors and stable ope
   await driveWorkspaceApi.download('original',signal)
   assert.equal(calls[3][1],'/drive-workspace-v2/items/original/download')
   assert.equal(calls[3][2].responseType,'blob')
+  await driveWorkspaceApi.history(signal,'original',20,'rename')
+  assert.equal(calls[4][1],'/drive-workspace-v2/history')
+  assert.deepEqual(calls[4][2].params,{item_id:'original',before_id:20,action:'rename'})
+})
+
+test('operation history shows confirmed before/after, preserves empty descriptions and never invents success',()=>{
+  const {driveOperationChanges,driveOperationName,driveHistoryTime,driveOperationLocation}=loadTypeScript(feature('operationHistory.ts'))
+  const entry={id:1,action:'describe',status:'completed',actor_name:'QA staff',created_at:'2026-12-01T00:01:02Z',updated_at:'2026-12-01T00:01:03Z',before:{name:'Old.pdf',description:'旧説明'},result:{item:{id:'one',name:'New.pdf',description:''}}}
+  assert.deepEqual(driveOperationChanges(entry),[{label:'説明',before:'旧説明',after:'未設定'}])
+  assert.deepEqual(driveOperationChanges({...entry,action:'rename'}),[{label:'名前',before:'Old.pdf',after:'New.pdf'}])
+  const unknown={...entry,action:'create_folder',status:'unknown',before:{name:'Parent'},result:null}
+  assert.deepEqual(driveOperationChanges(unknown),[])
+  assert.equal(driveOperationName(unknown),'保存先：Parent')
+  assert.match(driveHistoryTime(entry.created_at),/09:01:02/)
+  const located={...entry,before:{...entry.before,ancestor_path:[{id:'root',name:'Root'},{id:'customer',name:'H-001 Customer'},{id:'sub',name:'Documents'},{id:'one',name:'Old.pdf'}]}}
+  assert.equal(driveOperationLocation(located),'Root / H-001 Customer / Documents')
+  assert.equal(driveOperationLocation({...located,action:'upload'}),'Root / H-001 Customer / Documents / Old.pdf')
+  const {DriveHistoryEntry}=loadTypeScript(feature('DriveOperationHistory.tsx'),new Map([[resolve('src/components/ui'),{}],[feature('api.ts'),{}]]))
+  const markup=renderToStaticMarkup(React.createElement(DriveHistoryEntry,{operation:entry}))
+  assert.match(markup,/QA staff/)
+  assert.match(markup,/変更前/)
+  assert.match(markup,/変更後/)
+  assert.match(markup,/旧説明/)
+  const pendingMarkup=renderToStaticMarkup(React.createElement(DriveHistoryEntry,{operation:unknown}))
+  assert.match(pendingMarkup,/結果未確認/)
+  assert.doesNotMatch(pendingMarkup,/Driveに反映済み|変更後/)
 })
 
 test('Drive links are restricted to actual Google Drive file/folder locations',()=>{
@@ -71,6 +97,43 @@ test('customer form validates basic data, normalizes kana and leaves reference a
   assert.equal(normalizeKana(draft.client_name_kana),'チャン チー クオン')
   assert.equal(normalizeKana('ﾁｬﾝ'),'チャン')
   assert.equal(Object.keys(driveClientErrors({client_name:'',client_name_kana:'latin',client_address:'',case_prefix:'XX'},types)).length,4)
+})
+
+test('customer details drawer displays separate client fields, dates, and edit capability without inventing absent data',()=>{
+  const ui={Button:({children})=>React.createElement('button',null,children),IconButton:({children})=>React.createElement('button',null,children),ModalShell:({children})=>React.createElement('div',null,children)}
+  const Details=loadTypeScript(feature('DriveCustomerDetails.tsx'),new Map([[resolve('src/components/ui'),ui],[feature('driveCustomerDetails.css'),{}],[feature('api.ts'),{safeDriveUrl:()=>null}]])).default
+  const item={id:'folder',name:'テスト（大阪・労災）・R45',case_category:{prefix:'R',name:'労災',reference:'R45'},customer_info:{client_name:'QA CLIENT',client_name_kana:'テスト',client_region:'大阪',client_address:'大阪府（架空）',memo:'保存メモ'},createdTime:'2026-12-01T00:00:00Z',can_update_client:true}
+  const render=item=>renderToStaticMarkup(React.createElement(Details,{item,caseTypes:[],onClose(){},onSaved(){},onDescribe(){}}))
+  const html=render(item)
+  for(const text of ['role="dialog"','aria-modal="true"','氏名','QA CLIENT','フリガナ','住所','大阪府（架空）','作成日時','09:00:00','保存メモ','編集']) assert.ok(html.includes(text),text)
+  const readonly=render({...item,customer_info:null,can_update_client:false})
+  assert.doesNotMatch(readonly,/>編集</)
+  assert.match(readonly,/未登録/)
+})
+
+test('Drive toolbar separates search/actions from filters and exposes trash as an accessible pressed button',()=>{
+  const ui={Button:({children,icon,variant,...props})=>React.createElement('button',{'data-variant':variant,'aria-pressed':props['aria-pressed']},icon,children)}
+  const Toolbar=loadTypeScript(feature('DriveWorkspaceToolbar.tsx'),new Map([[resolve('src/components/ui'),ui]])).default
+  const props={search:'',query:'',onSearch(){},onSubmit(){},onClear(){},casePrefix:'',onCasePrefix(){},isAtRoot:true,caseTypes:[],kind:'all',onKind(){},counts:{total:12,folders:11,files:1},ready:true,trashed:false,onTrash(){},canAdd:true,onCreate(){}}
+  const render=extra=>renderToStaticMarkup(React.createElement(Toolbar,{...props,...extra}))
+  const normal=render({})
+  assert.match(normal,/drive-v2-toolbar-top/)
+  assert.match(normal,/drive-v2-toolbar-filters has-category/)
+  assert.match(normal,/data-variant="primary"[^>]*>.*?顧客を追加/)
+  assert.match(normal,/aria-pressed="false"[^>]*>.*?ゴミ箱/)
+  const trash=render({trashed:true})
+  assert.doesNotMatch(trash,/顧客を追加|アップロード/)
+  assert.match(trash,/aria-pressed="true"[^>]*>.*?ゴミ箱/)
+  assert.doesNotMatch(render({canAdd:false}),/顧客を追加|アップロード/)
+})
+
+test('customer folder convention places kana first, region/type in parentheses and the customer code last',()=>{
+  const {driveClientFolderPreview,driveClientRegion,driveClientErrors}=loadTypeScript(feature('clientFields.ts'))
+  const draft={client_name:'TRAN CHI CUONG',client_name_kana:'ちゃん  ちー くおん',client_address:'大阪府大阪市北区1-2-3',case_prefix:'R'}
+  assert.equal(driveClientFolderPreview(draft,[{prefix:'R',name:'労災'}]),'チャン チー クオン（大阪・労災）・RXXX')
+  for(const [address,region] of [['東京都新宿区','東京'],['京都府京都市','京都'],['神奈川県横浜市','神奈川'],['北海道札幌市','北海道']]) assert.equal(driveClientRegion({...draft,client_address:address}),region)
+  assert.ok(driveClientErrors({...draft,client_address:'Hanoi'},[{prefix:'R',name:'労災'}]).client_region)
+  assert.deepEqual(driveClientErrors({...draft,client_address:'Hanoi',client_region:'ベトナム'},[{prefix:'R',name:'労災'}]),{})
 })
 
 test('Drive list pagination shows ten filtered items per page without duplicates or lost tail items',()=>{

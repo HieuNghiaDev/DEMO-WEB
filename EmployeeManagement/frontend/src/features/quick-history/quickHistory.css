@@ -942,3 +942,7 @@
     width: 148px;
   }
 }
+.qh-drive-customer-link { margin-top: 12px; font-size: 12px; }
+.qh-drive-customer-link a { display: inline-flex; align-items: center; gap: 6px; color: var(--tm-primary); }
+.qh-drive-customer-link a:hover { text-decoration: underline; }
+.qh-drive-customer-link a:focus-visible { outline: 2px solid var(--tm-primary); outline-offset: 3px; }

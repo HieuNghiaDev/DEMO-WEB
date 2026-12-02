@@ -7,6 +7,7 @@ import { driveClientErrors, emptyDriveClient, normalizeKana } from './clientFiel
 export type WorkspaceDialog = { action: DriveAction; item: DriveItem; text?: string }
 const labels: Record<DriveAction, string> = {
   create_client: '顧客フォルダーを作成',
+  update_client: '顧客情報を更新',
   create_folder: 'フォルダーを作成',
   upload: 'ファイルをアップロード',
   rename: '名前を変更',
@@ -24,7 +25,7 @@ export default function DriveWorkspaceDialog({
 }: {
   dialog: WorkspaceDialog
   onClose: () => void
-  onSaved: (message: string) => void
+  onSaved: (message: string, item: DriveItem) => void
   caseTypes?: DriveCaseType[]
 }) {
   const { action, item } = dialog
@@ -76,7 +77,7 @@ export default function DriveWorkspaceDialog({
     setAttempted(true)
     setError('')
     try {
-      await driveWorkspaceApi.mutate(
+      const result = await driveWorkspaceApi.mutate(
         action,
         item.id,
         key,
@@ -90,7 +91,7 @@ export default function DriveWorkspaceDialog({
         },
         upload,
       )
-      onSaved('Google Driveで操作が完了しました。')
+      onSaved(action === 'trash' ? 'Google Driveのゴミ箱へ移動しました。' : action === 'restore' ? '元のフォルダーに復元しました。' : 'Google Driveで操作が完了しました。', result.item)
     } catch (err) {
       setError(driveError(err))
     } finally {
@@ -144,6 +145,9 @@ export default function DriveWorkspaceDialog({
               maxLength={255}
               disabled={fieldsDisabled}
             />
+            {action === 'rename' && item.is_folder && item.case_category && <small>
+              顧客フォルダーの形式：フリガナ（地域・{item.case_category.name}）・{item.case_category.reference}。顧客コードと案件種別は保持してください。
+            </small>}
           </label>
         )}
 
@@ -221,7 +225,9 @@ export default function DriveWorkspaceDialog({
 
         {action === 'trash' && (
           <p className="drive-v2-callout drive-v2-callout--warn">
-            この項目をGoogle Driveのゴミ箱へ移動します。完全には削除されません。フォルダーは空である必要があります。現在のフォルダーで「ゴミ箱」を表示すると復元できます。
+            この項目をGoogle Driveのゴミ箱へ移動します。完全には削除されません。
+            {item.is_folder && 'フォルダー内のファイルも通常の一覧から見えなくなります。フォルダーを復元すると元の構成に戻ります。保護対象の資料が含まれる場合は移動できません。'}
+            現在のフォルダーで「ゴミ箱」を表示すると復元できます。
           </p>
         )}
 

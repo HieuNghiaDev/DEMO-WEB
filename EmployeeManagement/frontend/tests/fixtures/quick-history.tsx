@@ -1,7 +1,8 @@
 import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import '../../src/index.css'
 import i18n from '../../src/i18n'
-import QuickHistoryPage from '../../src/features/quick-history/QuickHistoryPage'
+import { QuickHistoryWorkspace } from '../../src/features/quick-history/QuickHistoryPage'
 import { quickHistoryApi, type QuickHistoryEntry } from '../../src/features/quick-history/api'
 
 // Isolated visual/interaction fixture: every feature API is memory-only.
@@ -20,9 +21,10 @@ quickHistoryApi.list = async filters => {
   return { entries: matching, authors: [{ author_id: 201, author_name: 'QA 担当者' }, { author_id: 202, author_name: 'QA Nhân viên' }], pagination: { current_page: 1, last_page: 1, total: matching.length } }
 }
 quickHistoryApi.clients = async q => q && !'QA テスト顧客'.includes(q) ? [] : [{ id: 101, name: 'QA テスト顧客', name_kana: 'キューエー テストコキャク' }]
+quickHistoryApi.driveClients = async q => ({clients: q && !'H-001 QA テスト顧客'.includes(q) ? [] : [{id: 'qa_customer_folder', name: 'H-001 QA テスト顧客', name_kana: null}], next_page_token: null})
 quickHistoryApi.create = async payload => {
-  const entry: QuickHistoryEntry = { id: entries.length + 1, client_id: payload.client_id, client_linked: payload.client_id !== null, client_name: payload.client_name, occurred_at: payload.occurred_at, content: payload.content, author_id: 201, author_name: 'QA 担当者', author_employee_code: 'QA-201', created_at: new Date().toISOString() }
+  const entry: QuickHistoryEntry = { id: entries.length + 1, client_id: payload.client_id ?? null, client_linked: payload.client_id != null, drive_folder_id: payload.drive_folder_id, client_name: payload.client_name, occurred_at: payload.occurred_at, content: payload.content, author_id: 201, author_name: 'QA 担当者', author_employee_code: 'QA-201', created_at: new Date().toISOString() }
   entries = [entry, ...entries]
   return entry
 }
-createRoot(document.getElementById('root')!).render(<main className="min-h-screen bg-[var(--tm-bg)]"><p className="px-4 pt-2 text-xs text-[var(--tm-text-muted)]">ISOLATED QA · Memory only · No database writes</p><QuickHistoryPage /></main>)
+createRoot(document.getElementById('root')!).render(<MemoryRouter><main className="min-h-screen bg-[var(--tm-bg)]"><p className="px-4 pt-2 text-xs text-[var(--tm-text-muted)]">ISOLATED QA · Memory only · No database writes</p><QuickHistoryWorkspace customerScope="qa-fixture"/></main></MemoryRouter>)

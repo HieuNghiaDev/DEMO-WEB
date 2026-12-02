@@ -5,16 +5,19 @@ export type DriveItem = {
   size?: string; description?: string; modifiedTime?: string; createdTime?: string; trashed?: boolean
   protected: boolean; can_add: boolean; can_edit: boolean; can_rename: boolean; can_trash: boolean; can_download: boolean
   case_category?: { prefix: string; name: string; reference: string } | null
+  customer_info?: DriveClientDraft & { memo: string } | null
+  can_update_client?: boolean
 }
 export type DriveCaseType = { prefix: string; name: string }
-export type DriveClientDraft = { client_name: string; client_name_kana: string; client_address: string; case_prefix: string }
+export type DriveClientDraft = { client_name: string; client_name_kana: string; client_address: string; client_region?: string; case_prefix: string }
 export type DrivePage = {
   root_id: string; folder: DriveItem; breadcrumbs: { id: string; name: string }[]
   items: DriveItem[]; next_page_token: string | null; observed_at: string; can_write: boolean
   case_types: DriveCaseType[]
 }
-export type DriveAction = 'create_client' | 'create_folder' | 'upload' | 'rename' | 'describe' | 'replace' | 'trash' | 'restore'
-export type DriveOperation = { id: number; actor_name: string; action: DriveAction; status: string; created_at: string; before?: {name?:string}; result?: {item:DriveItem} }
+export type DriveAction = 'create_client' | 'update_client' | 'create_folder' | 'upload' | 'rename' | 'describe' | 'replace' | 'trash' | 'restore'
+export type DriveOperation = { id: number; actor_name: string; action: DriveAction; status: string; created_at: string; updated_at: string; before?: Partial<DriveItem> & {ancestor_path?: {id: string; name: string}[]}; result?: {item:DriveItem} }
+export type DriveHistoryPage = { operations: DriveOperation[]; next_before_id: number | null }
 const base = '/drive-workspace-v2'
 export const driveWorkspaceApi = {
   async list(folder: string, q: string, trashed: boolean, signal: AbortSignal, page?: string, casePrefix = '') {
@@ -33,8 +36,8 @@ export const driveWorkspaceApi = {
   async download(id: string, signal?: AbortSignal) {
     return (await api.get<Blob>(`${base}/items/${encodeURIComponent(id)}/download`, { responseType: 'blob', signal, timeout: 120_000 })).data
   },
-  async history(signal: AbortSignal) {
-    return (await api.get<{operations:DriveOperation[]}>(`${base}/history`, { signal, timeout: 30_000 })).data.operations
+  async history(signal: AbortSignal, itemId?: string, beforeId?: number | null, action?: DriveAction) {
+    return (await api.get<DriveHistoryPage>(`${base}/history`, { params: {item_id: itemId, before_id: beforeId ?? undefined, action}, signal, timeout: 30_000 })).data
   },
 }
 

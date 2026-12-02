@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import axios from 'axios'
-import { AlertCircle, Check, Clock3, History, Plus, Search, X } from 'lucide-react'
+import { AlertCircle, Check, Clock3, History, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { Button, ModalShell, UserAvatar } from '../../components/ui'
-import { quickHistoryApi, type HistoryClient } from './api'
+import { quickHistoryApi, type DriveHistoryClient } from './api'
 import type { QuickHistoryCopy } from './copy'
+import type { DriveCustomerDirectory } from './useDriveCustomerDirectory'
+import { filterDriveCustomers } from './customerDirectory'
 import './quickHistory.css'
 
 function currentLocalDateTime() {
@@ -11,15 +13,16 @@ function currentLocalDateTime() {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
-export default function QuickHistoryForm({ copy, onClose, onCreated }: {
+export default function QuickHistoryForm({ copy, directory, onClose, onCreated }: {
   copy: QuickHistoryCopy
+  directory: DriveCustomerDirectory
   onClose: () => void
   onCreated: () => void
 }) {
   const id = useId()
   const [name, setName] = useState('')
-  const [selected, setSelected] = useState<HistoryClient | null>(null)
-  const [clientLookup, setClientLookup] = useState<{ query: string; items: HistoryClient[]; error: boolean } | null>(null)
+  const [selected, setSelected] = useState<DriveHistoryClient | null>(null)
+  const [visibleLimit, setVisibleLimit] = useState(20)
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
   const [occurredAt, setOccurredAt] = useState(currentLocalDateTime)
@@ -30,37 +33,12 @@ export default function QuickHistoryForm({ copy, onClose, onCreated }: {
   const submission = useRef({ signature: '', key: '' })
 
   const trimmedQuery = name.trim()
-  const lookupMatched = clientLookup?.query === trimmedQuery
-  const searching = open && !selected && !lookupMatched
-  const clients = lookupMatched ? clientLookup.items : []
-  const clientError = lookupMatched ? clientLookup.error : false
+  const matches = useMemo(() => filterDriveCustomers(directory.clients, trimmedQuery), [directory.clients, trimmedQuery])
+  const clients = matches.slice(0, visibleLimit)
+  const searching = directory.loading && clients.length === 0
+  const clientError = directory.error
 
-  useEffect(() => {
-    if (!open || selected || lookupMatched) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      quickHistoryApi
-        .clients(trimmedQuery, controller.signal)
-        .then(result => {
-          if (!controller.signal.aborted) {
-            setClientLookup({ query: trimmedQuery, items: result, error: false })
-            setActive(-1)
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setClientLookup({ query: trimmedQuery, items: [], error: true })
-            setActive(-1)
-          }
-        })
-    }, 250)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [trimmedQuery, open, selected, lookupMatched])
-
-  function choose(client: HistoryClient) {
+  function choose(client: DriveHistoryClient) {
     setSelected(client)
     setName(client.name)
     setOpen(false)
@@ -93,7 +71,7 @@ export default function QuickHistoryForm({ copy, onClose, onCreated }: {
       return
     }
     const payload = {
-      client_id: selected?.id ?? null,
+      drive_folder_id: selected?.id ?? null,
       client_name: name.trim(),
       occurred_at: date.toISOString(),
       content: content.trim(),
@@ -144,9 +122,11 @@ export default function QuickHistoryForm({ copy, onClose, onCreated }: {
                     <span>{copy.selected}</span>
                   </span>
                 )}
+                <button type="button" className="qh-now-btn" onClick={directory.refresh} disabled={directory.loading}
+                  aria-label={copy.refreshClients} title={copy.refreshClients}><RefreshCw size={12} aria-hidden="true"/>{copy.refreshClients}</button>
               </div>
 
-              <div className="relative">
+              <div className="relative" onBlur={event => {if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)}}>
                 <Search size={14} className="qh-field-icon" aria-hidden="true" />
                 <input
                   id={`${id}-client`}
@@ -165,10 +145,11 @@ export default function QuickHistoryForm({ copy, onClose, onCreated }: {
                   onFocus={() => {
                     if (!selected) setOpen(true)
                   }}
-                  onBlur={() => setOpen(false)}
                   onChange={event => {
                     setName(event.target.value)
                     setSelected(null)
+                    setActive(-1)
+                    setVisibleLimit(20)
                     setOpen(true)
                   }}
                   onKeyDown={onClientKey}
@@ -192,7 +173,7 @@ export default function QuickHistoryForm({ copy, onClose, onCreated }: {
                   <div className="qh-options">
                     {searching && <p className="qh-option-message" role="status">{copy.clientLoading}</p>}
                     {clientError && <p className="qh-option-message" role="status">{copy.clientError}</p>}
-                    {!searching && !clientError && clients.length === 0 && (
+                    {!directory.loading && !clientError && clients.length === 0 && (
                       <p className="qh-option-message">{copy.noClients}</p>
                     )}
                     <ul id={`${id}-options`} role="listbox" aria-label={copy.client}>
@@ -219,6 +200,8 @@ export default function QuickHistoryForm({ copy, onClose, onCreated }: {
                         </li>
                       ))}
                     </ul>
+                    {matches.length > visibleLimit && <Button type="button" size="sm" variant="outline"
+                      onClick={() => setVisibleLimit(value => value + 20)}>{copy.moreClients}</Button>}
                   </div>
                 )}
               </div>

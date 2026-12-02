@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { useAuth } from '../../contexts/AuthContext'
 import {
   AlertCircle,
   ArrowUpDown,
@@ -22,9 +24,10 @@ import {
 import { Button, EmptyState, UserAvatar } from '../../components/ui'
 import { ButtonSpinner, MobileCardSkeleton, TableSkeleton } from '../../components/loading'
 import { CasePageHeader } from '../case-management/CasePrimitives'
-import { quickHistoryApi, type HistoryFilters, type HistoryPage, type HistorySort } from './api'
+import { driveHistoryCustomerPath, quickHistoryApi, type HistoryFilters, type HistoryPage, type HistorySort } from './api'
 import { quickHistoryCopy } from './copy'
 import QuickHistoryForm from './QuickHistoryForm'
+import { useDriveCustomerDirectory } from './useDriveCustomerDirectory'
 import './quickHistory.css'
 
 const PAGE_SIZE = 15
@@ -88,7 +91,7 @@ function formatDateParts(value: string, locale: string) {
   return { date, time }
 }
 
-export default function QuickHistoryPage() {
+export function QuickHistoryWorkspace({customerScope}: {customerScope: string}) {
   const { i18n } = useTranslation()
   const vietnamese = (i18n.resolvedLanguage ?? i18n.language).startsWith('vi')
   const locale = vietnamese ? 'vi-VN' : 'ja-JP'
@@ -125,6 +128,8 @@ export default function QuickHistoryPage() {
   const requestKey = `${filters.q}|${filters.author_id}|${filters.from}|${filters.to}|${filters.created_from ?? ''}|${filters.created_to ?? ''}|${sortOrder}|${filters.page}|${reload}`
   const loading = !invalidDates && settledKey !== requestKey
   const error = !invalidDates && errorKey === requestKey
+  // Load the lightweight catalog after the feed, and retain it across form openings.
+  const directory = useDriveCustomerDirectory(data ? customerScope : '')
   const hasActiveFilters = Boolean(
     filters.q.trim()
     || filters.author_id
@@ -485,10 +490,11 @@ export default function QuickHistoryPage() {
                     const occurred = formatDateParts(entry.occurred_at, locale)
                     const created = formatDateParts(entry.created_at, locale)
                     const isExpanded = expandedIds.includes(entry.id)
+                    const customerPath = driveHistoryCustomerPath(entry)
                     return (
                       <article
                         key={entry.id}
-                        className={`qh-timeline-item ${entry.client_linked ? 'is-linked' : 'is-manual'} ${isExpanded ? 'is-expanded' : ''}`}
+                        className={`qh-timeline-item ${entry.client_linked || customerPath ? 'is-linked' : 'is-manual'} ${isExpanded ? 'is-expanded' : ''}`}
                       >
                         <button
                           type="button"
@@ -509,14 +515,14 @@ export default function QuickHistoryPage() {
                           <span className="qh-entry-main">
                             <UserAvatar
                               name={entry.client_name}
-                              stableKey={entry.client_id ?? entry.client_name}
+                              stableKey={entry.drive_folder_id ?? entry.client_id ?? entry.client_name}
                               size="xs"
                             />
                             <span className="qh-client-name">{entry.client_name}</span>
-                            {entry.client_linked ? (
+                            {entry.client_linked || customerPath ? (
                               <span className="qh-link-pill qh-link-pill--linked">
                                 <Link2 size={10} aria-hidden="true" />
-                                <span>{copy.linked}</span>
+                                <span>{customerPath ? copy.driveLinked : copy.legacyLinked}</span>
                               </span>
                             ) : (
                               <span className="qh-link-pill qh-link-pill--manual">
@@ -572,6 +578,9 @@ export default function QuickHistoryPage() {
                                 </div>
                                 <div className="qh-detail-note-surface">
                                   <p className="qh-content">{entry.content}</p>
+                                  {customerPath && <div className="qh-drive-customer-link"><Link to={customerPath}>
+                                    <Link2 size={13} aria-hidden="true"/>{copy.openDriveCustomer}
+                                  </Link></div>}
                                 </div>
                               </div>
 
@@ -663,6 +672,7 @@ export default function QuickHistoryPage() {
       {adding && (
         <QuickHistoryForm
           copy={copy}
+          directory={directory}
           onClose={() => setAdding(false)}
           onCreated={() => {
             setAdding(false)
@@ -674,4 +684,9 @@ export default function QuickHistoryPage() {
       )}
     </div>
   )
+}
+
+export default function QuickHistoryPage() {
+  const { user } = useAuth()
+  return <QuickHistoryWorkspace customerScope={user?.permission_names.includes('case.view') ? String(user.id) : ''}/>
 }

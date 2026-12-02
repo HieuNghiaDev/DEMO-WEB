@@ -35,7 +35,7 @@ final class DriveWorkspaceController extends Controller
         'request_key' => '操作ID', 'action' => '操作', 'target_id' => '対象ID', 'name' => '名前',
         'description' => '説明', 'expected_version' => 'バージョン', 'file' => 'ファイル',
         'parents' => '保存先', 'permissions' => '共有権限', 'root_id' => 'ルートID', 'user_id' => 'ユーザーID',
-        'client_name' => '氏名', 'client_name_kana' => 'フリガナ', 'client_address' => '住所', 'case_prefix' => '案件種別', 'client_reference' => '顧客コード',
+        'client_name' => '氏名', 'client_name_kana' => 'フリガナ', 'client_address' => '住所', 'client_region' => '地域', 'case_prefix' => '案件種別', 'client_reference' => '顧客コード',
     ];
 
     public function __construct(private readonly DriveWorkspaceService $workspace) {}
@@ -59,14 +59,15 @@ final class DriveWorkspaceController extends Controller
     public function mutate(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'request_key' => ['required', 'uuid'], 'action' => ['required', 'in:create_folder,create_client,upload,rename,describe,replace,trash,restore'],
+            'request_key' => ['required', 'uuid'], 'action' => ['required', 'in:create_folder,create_client,update_client,upload,rename,describe,replace,trash,restore'],
             'target_id' => ['required', 'string', 'max:160'], 'name' => ['nullable', 'string', 'max:255', 'not_regex:/[\p{C}]/u'],
             'description' => ['nullable', 'string', 'max:2000'], 'expected_version' => ['nullable', 'string', 'max:64'],
             'file' => ['nullable', 'file', 'max:20480'],
-            'client_name' => ['required_if:action,create_client', 'string', 'max:80', 'prohibited_unless:action,create_client'],
-            'client_name_kana' => ['required_if:action,create_client', 'string', 'max:80', 'prohibited_unless:action,create_client'],
-            'client_address' => ['required_if:action,create_client', 'string', 'max:120', 'prohibited_unless:action,create_client'],
-            'case_prefix' => ['required_if:action,create_client', Rule::in(CaseReferenceNumber::PREFIXES), 'prohibited_unless:action,create_client'],
+            'client_name' => ['required_if:action,create_client,update_client', 'string', 'max:80', 'prohibited_unless:action,create_client,update_client'],
+            'client_name_kana' => ['required_if:action,create_client,update_client', 'string', 'max:80', 'prohibited_unless:action,create_client,update_client'],
+            'client_address' => ['required_if:action,create_client,update_client', 'string', 'max:120', 'prohibited_unless:action,create_client,update_client'],
+            'client_region' => ['nullable', 'string', 'max:40', 'prohibited_unless:action,create_client,update_client'],
+            'case_prefix' => ['required_if:action,create_client,update_client', Rule::in(CaseReferenceNumber::PREFIXES), 'prohibited_unless:action,create_client,update_client'],
             'client_reference' => ['prohibited'],
             'parents' => ['prohibited'], 'permissions' => ['prohibited'], 'root_id' => ['prohibited'], 'user_id' => ['prohibited'],
         ], self::VALIDATION_MESSAGES, self::VALIDATION_ATTRIBUTES);
@@ -77,12 +78,12 @@ final class DriveWorkspaceController extends Controller
             $this->validateFile($file);
         } else abort_if($file, 422, 'この操作ではファイルを指定できません。');
         if ($action === 'upload') $data['name'] = $file->getClientOriginalName();
-        if ($action === 'create_client') abort_if(isset($data['name']), 422, '顧客フォルダー名と番号は入力情報から自動で設定されます。');
+        if (in_array($action, ['create_client', 'update_client'], true)) abort_if(isset($data['name']), 422, '顧客フォルダー名と番号は入力情報から自動で設定されます。');
         if (in_array($action, ['create_folder', 'upload', 'rename'], true)) {
             $data['name'] = trim($data['name'] ?? '');
             abort_if($data['name'] === '' || preg_match('/[\p{C}]/u', $data['name']), 422, '有効な名前を入力してください。');
         }
-        $input = array_intersect_key($data, array_flip(['name', 'description', 'expected_version', 'client_name', 'client_name_kana', 'client_address', 'case_prefix']));
+        $input = array_intersect_key($data, array_flip(['name', 'description', 'expected_version', 'client_name', 'client_name_kana', 'client_address', 'client_region', 'case_prefix']));
         if ($action === 'describe') $input['description'] = $input['description'] ?? '';
         return response()->json($this->workspace->mutate($request->user(), $data['request_key'], $action, $data['target_id'], $input, $file))
             ->header('Cache-Control', 'private, no-store');
@@ -90,7 +91,14 @@ final class DriveWorkspaceController extends Controller
 
     public function history(Request $request): JsonResponse
     {
-        return response()->json(['operations' => $this->workspace->history($request->user())])->header('Cache-Control', 'private, no-store');
+        $data = $request->validate([
+            'item_id' => ['nullable', 'string', 'max:160', 'regex:/^[A-Za-z0-9_-]+$/'],
+            'before_id' => ['nullable', 'integer', 'min:1'],
+            'action' => ['nullable', Rule::in(['create_folder', 'create_client', 'update_client', 'upload', 'rename', 'describe', 'replace', 'trash', 'restore'])],
+        ], self::VALIDATION_MESSAGES, self::VALIDATION_ATTRIBUTES);
+        return response()->json($this->workspace->history($request->user(), $data['item_id'] ?? null,
+            isset($data['before_id']) ? (int) $data['before_id'] : null, $data['action'] ?? null))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function download(Request $request, string $id): StreamedResponse

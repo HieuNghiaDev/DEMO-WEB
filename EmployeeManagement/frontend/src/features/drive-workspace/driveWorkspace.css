@@ -203,6 +203,7 @@
 
 .drive-v2-notice {
   justify-content: space-between;
+  flex-wrap: wrap;
   border: 1px solid color-mix(in srgb, var(--tm-success) 38%, var(--tm-border));
   background: color-mix(in srgb, var(--tm-success) 10%, var(--tm-surface));
   color: var(--tm-success);
@@ -369,24 +370,22 @@
   background: color-mix(in srgb, var(--tm-primary) 8%, var(--tm-surface));
 }
 
-/* Tier 2: Single-Row Aligned Command Toolbar */
+/* Search/actions and filters have separate rows so controls never wrap into each other. */
 .drive-v2-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 10px 14px;
+  container: drive-toolbar / inline-size;
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--tm-border);
   background: var(--tm-surface);
 }
 
-.drive-v2-toolbar-left {
+.drive-v2-toolbar-top,
+.drive-v2-toolbar-filters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  flex: 1 1 560px;
+  gap: 8px 12px;
   min-width: 0;
 }
 
@@ -394,8 +393,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 220px;
-  max-width: 340px;
+  flex: 1 1 280px;
+  max-width: 540px;
   min-width: 0;
 }
 
@@ -553,6 +552,7 @@
 /* Clean Trash Toggle Pill (32px, accessible hidden checkbox) */
 .drive-v2-trash-toggle {
   position: relative;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -601,9 +601,27 @@
 .drive-v2-create-actions {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   margin-left: auto;
+}
+
+.drive-v2-create-actions > button { white-space: nowrap; min-height: 38px; }
+.drive-v2-add-customer { padding-inline: 14px; }
+.drive-v2-trash-item:hover { color: var(--tm-danger); background: color-mix(in srgb, var(--tm-danger) 8%, var(--tm-surface)); }
+.drive-v2-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+
+@container drive-toolbar (max-width: 650px) {
+  .drive-v2-toolbar-top .drive-v2-search-form { max-width: none; flex-basis: 100%; }
+  .drive-v2-toolbar-top .drive-v2-create-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .drive-v2-toolbar-top .drive-v2-add-customer { grid-column: 1 / -1; }
+  .drive-v2-toolbar-filters.has-category { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .drive-v2-toolbar-filters.has-category .drive-v2-category-filter { min-width: 0; width: 100%; }
+  .drive-v2-toolbar-filters.has-category .drive-v2-category-filter select { min-width: 0; flex: 1; }
+  .drive-v2-toolbar-filters.has-category .drive-v2-trash-toggle { grid-column: 2; grid-row: 1; }
+  .drive-v2-toolbar-filters.has-category .drive-v2-kind-tabs { grid-column: 1 / -1; grid-row: 2; }
+  .drive-v2-toolbar-filters .drive-v2-kind-tabs { display: flex; flex: 1; }
+  .drive-v2-toolbar-filters .drive-v2-kind-tab { flex: 1; justify-content: center; }
 }
 
 /* Context Banner Strip */
@@ -704,7 +722,7 @@
 }
 
 .drive-v2-columns th.is-actions {
-  width: 92px;
+  width: 188px;
   text-align: right;
 }
 
@@ -1381,10 +1399,43 @@
 
 .drive-v2-history-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
   color: var(--tm-text-muted);
+}
+
+.drive-v2-history-dialog { color: var(--tm-text-primary); }
+.drive-v2-history-scope { margin: 0 0 14px; font-size: 13px; overflow-wrap: anywhere; }
+.drive-v2-history-scope span { display: block; margin-top: 4px; color: var(--tm-text-muted); font-size: 12px; }
+.drive-v2-history-tools, .drive-v2-history-footer {
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+}
+.drive-v2-history-tools { margin-bottom: 14px; }
+.drive-v2-history-tools label { display: flex; flex: 1; min-width: 180px; gap: 10px; align-items: center; font-size: 13px; }
+.drive-v2-history-tools select {
+  width: min(100%, 220px); min-height: 36px; padding: 6px 10px; border: 1px solid var(--tm-border);
+  border-radius: 7px; background: var(--tm-surface-elevated); color: var(--tm-text-primary);
+}
+.drive-v2-history-footer { margin-top: 16px; color: var(--tm-text-muted); font-size: 12px; }
+.drive-v2-history-details { margin-top: 5px; border-top: 1px solid var(--tm-border); }
+.drive-v2-history-details summary { padding-block: 8px; cursor: pointer; color: var(--tm-primary); }
+.drive-v2-history-details dl { margin: 0; }
+.drive-v2-history-details dl > div { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; padding-block: 6px; }
+.drive-v2-history-details dt { color: var(--tm-text-secondary); }
+.drive-v2-history-details dd { margin: 0; min-width: 0; }
+.drive-v2-history-details dd p { margin: 0 0 5px; white-space: pre-wrap; }
+.drive-v2-history-details dd span { display: block; color: var(--tm-text-muted); font-size: 11px; }
+.drive-v2-history-warning { margin: 2px 0; color: var(--tm-warning); }
+.drive-v2-history-note { margin: 6px 0 0; color: var(--tm-text-muted); font-size: 11px; }
+.drive-v2-history-dialog :is(button, select, summary):focus-visible { outline: 2px solid var(--tm-primary); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .drive-v2-history-item { padding: 10px; }
+  .drive-v2-history-tools label { flex-basis: 100%; }
+  .drive-v2-history-tools select { flex: 1; width: auto; max-width: none; }
+  .drive-v2-history-footer { justify-content: center; }
+  .drive-v2-history-details dl > div { grid-template-columns: 1fr; gap: 3px; }
 }
 
 .drive-v2 :is(button, a, input, textarea, select):focus-visible {

@@ -60,6 +60,7 @@ Route::middleware([
 
     Route::get('/quick-history', [\App\Http\Controllers\Api\QuickHistoryController::class, 'index']);
     Route::get('/quick-history/clients', [\App\Http\Controllers\Api\QuickHistoryController::class, 'clients']);
+    Route::get('/quick-history/drive-clients', [\App\Http\Controllers\Api\QuickHistoryController::class, 'driveClients']);
     Route::post('/quick-history', [\App\Http\Controllers\Api\QuickHistoryController::class, 'store']);
 
     Route::post('/mfa/step-up', [\App\Http\Controllers\Api\MfaController::class, 'stepUp'])->middleware('throttle:mfa-step-up');

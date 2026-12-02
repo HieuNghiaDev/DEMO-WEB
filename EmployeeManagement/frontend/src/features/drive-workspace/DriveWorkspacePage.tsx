@@ -14,20 +14,18 @@ import {
   FileText,
   Folder,
   FolderOpen,
-  FolderPlus,
   FolderSync,
   History,
   Loader2,
-  Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
-import { Button, EmptyState, ModalShell } from '../../components/ui'
+import { Button, EmptyState, IconButton } from '../../components/ui'
 import DriveWorkspaceDialog, { type WorkspaceDialog } from './DriveWorkspaceDialog'
 import {
   driveError,
@@ -35,10 +33,12 @@ import {
   safeDriveUrl,
   type DriveAction,
   type DriveItem,
-  type DriveOperation,
   type DrivePage,
 } from './api'
 import DriveItemActions from './DriveItemActions'
+import DriveWorkspaceToolbar from './DriveWorkspaceToolbar'
+import DriveCustomerDetails from './DriveCustomerDetails'
+import DriveOperationHistory from './DriveOperationHistory'
 import DriveListPagination from './DriveListPagination'
 import {
   DRIVE_PAGE_SIZE,
@@ -48,18 +48,7 @@ import {
 } from './listPagination'
 import './driveWorkspace.css'
 
-const actionLabels: Record<DriveAction, string> = {
-  create_client: '顧客フォルダー作成',
-  create_folder: 'フォルダー作成',
-  upload: 'アップロード',
-  rename: '名前変更',
-  describe: '説明更新',
-  replace: 'ファイル更新',
-  trash: 'ゴミ箱へ移動',
-  restore: '復元',
-}
-
-const AUTO_CLIENT_DESC_LINE = /^(顧客コード|氏名|フリガナ|案件種別|住所)[：:]/u
+const AUTO_CLIENT_DESC_LINE = /^(顧客コード|氏名|フリガナ|案件種別|地域|住所)[：:]/u
 
 /**
  * Strips redundant auto-generated customer metadata lines that already appear
@@ -136,6 +125,10 @@ function getItemVisual(item: DriveItem): {
 export default function DriveWorkspacePage() {
   const { user } = useAuth()
   const allowed = user?.permission_names.includes('case.view') ?? false
+  return <DriveWorkspace allowed={allowed}/>
+}
+
+export function DriveWorkspace({allowed}: {allowed: boolean}) {
   const [params, setParams] = useSearchParams()
   const folder = params.get('folder') ?? ''
   const [search, setSearch] = useState('')
@@ -150,11 +143,12 @@ export default function DriveWorkspacePage() {
   const [pagination, setPagination] = useState({ key: '', index: 0 })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [recentTrash, setRecentTrash] = useState<DriveItem | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [dialog, setDialog] = useState<WorkspaceDialog | null>(null)
-  const [history, setHistory] = useState<DriveOperation[] | null>(null)
   const [showHistory, setShowHistory] = useState(false)
-  const [historyError, setHistoryError] = useState('')
+  const [historyItem, setHistoryItem] = useState<DriveItem | null>(null)
+  const [detailItem, setDetailItem] = useState<DriveItem | null>(null)
   const moreRequest = useRef<AbortController | null>(null)
   const actionRequest = useRef<AbortController | null>(null)
   const viewKey = `${folder}|${query}|${trashed}|${casePrefix}`
@@ -199,23 +193,6 @@ export default function DriveWorkspacePage() {
     [],
   )
 
-  useEffect(() => {
-    if (!showHistory) return
-    const controller = new AbortController()
-    void driveWorkspaceApi
-      .history(controller.signal)
-      .then(result => {
-        if (!controller.signal.aborted) setHistory(result)
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) {
-          setHistoryError(driveError(err))
-          setHistory([])
-        }
-      })
-    return () => controller.abort()
-  }, [showHistory])
-
   const navigate = (id: string) => {
     actionRequest.current?.abort()
     setBusy(null)
@@ -226,7 +203,16 @@ export default function DriveWorkspacePage() {
     setKindFilter('all')
     setCasePrefix('')
     setNotice('')
+    setRecentTrash(null)
     setParams(id === page?.root_id ? {} : { folder: id })
+  }
+
+  function showTrash(value: boolean) {
+    // A previous search/type filter must not hide the item the user wants to restore.
+    actionRequest.current?.abort()
+    setBusy(null)
+    setSearch(''); setQuery(''); setCasePrefix(''); setKindFilter('all')
+    setPagination({key: '', index: 0}); setTrashed(value)
   }
 
   async function nextPage() {
@@ -397,8 +383,7 @@ export default function DriveWorkspacePage() {
               size="sm"
               icon={<History size={14} />}
               onClick={() => {
-                setHistory(null)
-                setHistoryError('')
+                setHistoryItem(null)
                 setShowHistory(true)
               }}
             >
@@ -436,6 +421,11 @@ export default function DriveWorkspacePage() {
             <CheckCircle2 size={15} aria-hidden="true" />
             <span>{notice}</span>
           </div>
+          {recentTrash && <div className="drive-v2-notice-actions">
+            <Button variant="outline" size="sm" disabled={!ready || busy !== null}
+              icon={<RotateCcw size={14}/>} onClick={() => void open('restore', recentTrash)}>元に戻す</Button>
+            {!trashed && <Button variant="outline" size="sm" icon={<Trash2 size={14}/>} onClick={() => showTrash(true)}>ゴミ箱を開く</Button>}
+          </div>}
           <Button
             variant="ghost"
             size="sm"
@@ -491,6 +481,7 @@ export default function DriveWorkspacePage() {
             </nav>
           </div>
 
+          {page && !isAtRoot && <Button variant="outline" size="sm" onClick={() => setDetailItem(page.folder)}>詳細</Button>}
           {currentFolderDriveUrl && (
             <a
               href={currentFolderDriveUrl}
@@ -504,168 +495,14 @@ export default function DriveWorkspacePage() {
           )}
         </div>
 
-        {/* Tier 2: Single-Line Unified Command Toolbar */}
-        <div className="drive-v2-toolbar">
-          <div className="drive-v2-toolbar-left">
-            <form
-              className="drive-v2-search-form"
-              onSubmit={event => {
-                event.preventDefault()
-                setPagination({ key: '', index: 0 })
-                setQuery(search.trim())
-              }}
-            >
-              <label className="drive-v2-search-box">
-                <Search size={14} aria-hidden="true" />
-                <input
-                  aria-label="このフォルダー内の名前を検索"
-                  placeholder="フォルダー内を検索…"
-                  value={search}
-                  onChange={event => setSearch(event.target.value)}
-                />
-                {search && (
-                  <button
-                    type="button"
-                    className="drive-v2-search-clear"
-                    aria-label="検索入力をクリア"
-                    onClick={() => {
-                      setSearch('')
-                      if (query) {
-                        setQuery('')
-                        setPagination({ key: '', index: 0 })
-                      }
-                    }}
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-              </label>
-              <Button variant="outline" type="submit" size="sm">
-                検索
-              </Button>
-              {query && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setSearch('')
-                    setQuery('')
-                    setPagination({ key: '', index: 0 })
-                  }}
-                >
-                  解除
-                </Button>
-              )}
-            </form>
-
-            {isAtRoot && (
-              <label className="drive-v2-category-filter">
-                <span className="drive-v2-category-prefix">種別</span>
-                <select
-                  value={casePrefix}
-                  onChange={event => {
-                    setCasePrefix(event.target.value)
-                    setPagination({ key: '', index: 0 })
-                  }}
-                  aria-label="案件種別で絞り込み"
-                >
-                  <option value="">すべて</option>
-                  {(page?.case_types ?? []).map(type => (
-                    <option key={type.prefix} value={type.prefix}>
-                      {type.prefix}・{type.name}
-                    </option>
-                  ))}
-                  <option value="unclassified">未分類</option>
-                </select>
-              </label>
-            )}
-
-            {/* Kind Filter Segmented Control */}
-            <div className="drive-v2-kind-tabs" role="group" aria-label="表示種別">
-              <button
-                type="button"
-                aria-pressed={kindFilter === 'all'}
-                className={`drive-v2-kind-tab ${kindFilter === 'all' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setKindFilter('all')
-                  setPagination({ key: '', index: 0 })
-                }}
-              >
-                すべて
-                {ready && <span className="drive-v2-kind-count">{counts.total}</span>}
-              </button>
-              <button
-                type="button"
-                aria-pressed={kindFilter === 'folders'}
-                className={`drive-v2-kind-tab ${kindFilter === 'folders' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setKindFilter('folders')
-                  setPagination({ key: '', index: 0 })
-                }}
-              >
-                フォルダー
-                {ready && <span className="drive-v2-kind-count">{counts.folders}</span>}
-              </button>
-              <button
-                type="button"
-                aria-pressed={kindFilter === 'files'}
-                className={`drive-v2-kind-tab ${kindFilter === 'files' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setKindFilter('files')
-                  setPagination({ key: '', index: 0 })
-                }}
-              >
-                ファイル
-                {ready && <span className="drive-v2-kind-count">{counts.files}</span>}
-              </button>
-            </div>
-
-            {/* Trash Toggle Pill (clean pill, screen-reader accessible checkbox) */}
-            <label className={`drive-v2-trash-toggle ${trashed ? 'is-active' : ''}`}>
-              <input
-                type="checkbox"
-                className="drive-v2-sr-checkbox"
-                checked={trashed}
-                onChange={event => {
-                  setTrashed(event.target.checked)
-                  setPagination({ key: '', index: 0 })
-                }}
-              />
-              <Trash2 size={13.5} aria-hidden="true" />
-              <span>ゴミ箱</span>
-            </label>
-          </div>
-
-          {!trashed && ready && page.folder.can_add && (
-            <div className="drive-v2-create-actions">
-              <Button
-                variant="outline"
-                size="sm"
-                icon={<FolderPlus size={14} />}
-                onClick={() => setDialog({ action: 'create_folder', item: page.folder })}
-              >
-                フォルダー
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                icon={<Upload size={14} />}
-                onClick={() => setDialog({ action: 'upload', item: page.folder })}
-              >
-                アップロード
-              </Button>
-              {isAtRoot && (
-                <Button
-                  size="sm"
-                  icon={<Plus size={14} />}
-                  onClick={() => setDialog({ action: 'create_client', item: page.folder })}
-                >
-                  顧客を追加
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
+        <DriveWorkspaceToolbar search={search} query={query} onSearch={setSearch}
+          onSubmit={() => {setPagination({key: '', index: 0}); setQuery(search.trim())}}
+          onClear={() => {setSearch(''); setQuery(''); setPagination({key: '', index: 0})}}
+          casePrefix={casePrefix} onCasePrefix={value => {setCasePrefix(value); setPagination({key: '', index: 0})}}
+          isAtRoot={isAtRoot} caseTypes={page?.case_types ?? []} kind={kindFilter}
+          onKind={value => {setKindFilter(value); setPagination({key: '', index: 0})}}
+          counts={counts} ready={ready} trashed={trashed} onTrash={showTrash}
+          canAdd={Boolean(page?.folder.can_add)} onCreate={action => {if (page) setDialog({action, item: page.folder})}}/>
 
         {/* Active Search / Trash Context Strip */}
         {(query || trashed || casePrefix) && (
@@ -726,7 +563,8 @@ export default function DriveWorkspacePage() {
                     ? '選択した種別の項目はありません'
                     : '該当する項目がありません'
                 }
-                description="フォルダーの作成、ファイルのアップロード、または検索条件の解除をお試しください。"
+                description={trashed ? 'このフォルダー直下の項目を表示しています。検索条件がある場合は解除して確認してください。' : 'フォルダーの作成、ファイルのアップロード、または検索条件の解除をお試しください。'}
+                action={trashed ? <Button variant="outline" size="sm" onClick={() => showTrash(false)}>通常の一覧に戻る</Button> : undefined}
               />
             </div>
           ) : (
@@ -861,6 +699,12 @@ export default function DriveWorkspacePage() {
                           {/* Col 5: Quick Open + Action Menu */}
                           <td className="drive-v2-cell-actions">
                             <div className="drive-v2-row-actions-wrap" data-row-actions>
+                              {item.is_folder && <Button variant="outline" size="sm" onClick={() => setDetailItem(item)}>詳細</Button>}
+                              {trashed ? item.can_edit && <Button variant="outline" size="sm" icon={<RotateCcw size={14}/>}
+                                disabled={busy !== null} onClick={() => void open('restore', item)}>復元</Button>
+                                : item.can_trash && <IconButton variant="ghost" size="sm" className="drive-v2-trash-item"
+                                  aria-label={`${item.name}をゴミ箱へ移動`} disabled={busy !== null}
+                                  onClick={() => void open('trash', item)}><Trash2 size={16}/></IconButton>}
                               {itemDriveUrl && (
                                 <a
                                   href={itemDriveUrl}
@@ -879,6 +723,7 @@ export default function DriveWorkspacePage() {
                                 disabled={busy !== null}
                                 onAction={(action, target, text) => void open(action, target, text)}
                                 onDownload={target => void download(target)}
+                                onHistory={target => {setHistoryItem(target); setShowHistory(true)}}
                               />
                             </div>
                           </td>
@@ -923,7 +768,8 @@ export default function DriveWorkspacePage() {
           dialog={dialog}
           caseTypes={page?.case_types ?? []}
           onClose={() => setDialog(null)}
-          onSaved={message => {
+          onSaved={(message, updated) => {
+            setRecentTrash(dialog.action === 'trash' ? updated : null)
             setDialog(null)
             setNotice(message)
             setRevision(value => value + 1)
@@ -931,61 +777,17 @@ export default function DriveWorkspacePage() {
         />
       )}
 
-      {/* ── Operation History Modal ────────────────────────────────── */}
-      <ModalShell
-        isOpen={showHistory}
-        onClose={() => setShowHistory(false)}
-        title="デモの操作履歴"
-        description="直近50件の操作を表示します。Google Drive上で直接行った変更は、この履歴には含まれません。"
-        size="lg"
-      >
-        {historyError && (
-          <p role="alert" className="drive-v2-error">
-            {historyError}
-          </p>
-        )}
-        {!history ? (
-          <div role="status" className="drive-v2-empty">
-            <Loader2 size={18} className="drive-v2-spin" aria-hidden="true" />
-            <p>履歴を読み込み中…</p>
-          </div>
-        ) : history.length === 0 ? (
-          <p className="drive-v2-empty">操作履歴はありません。</p>
-        ) : (
-          <ol className="drive-v2-history">
-            {history.map(operation => {
-              const targetName = operation.result?.item.name ?? operation.before?.name ?? '—'
-              const isCompleted = operation.status === 'completed'
-              return (
-                <li key={operation.id} className="drive-v2-history-item">
-                  <div className="drive-v2-history-top">
-                    <div className="drive-v2-history-title">
-                      <span
-                        className={`drive-v2-history-action drive-v2-history-action--${operation.action}`}
-                      >
-                        {actionLabels[operation.action]}
-                      </span>
-                      <strong>{targetName}</strong>
-                    </div>
-                    <span
-                      className={`drive-v2-history-status ${
-                        isCompleted ? 'is-completed' : 'is-pending'
-                      }`}
-                    >
-                      {isCompleted ? 'Driveに反映済み' : '未確認：Driveで結果を確認してください'}
-                    </span>
-                  </div>
-                  <div className="drive-v2-history-meta">
-                    <span>{operation.actor_name}</span>
-                    <span aria-hidden="true">·</span>
-                    <time dateTime={operation.created_at}>{time(operation.created_at)}</time>
-                  </div>
-                </li>
-              )
-            })}
-          </ol>
-        )}
-      </ModalShell>
+      {showHistory && <DriveOperationHistory item={historyItem} onClose={() => setShowHistory(false)} />}
+      {detailItem && <DriveCustomerDetails key={detailItem.id} item={detailItem} caseTypes={page?.case_types ?? []}
+        onClose={() => setDetailItem(null)}
+        onDescribe={target => {setDetailItem(null); void open('describe', target)}}
+        onSaved={updated => {
+          setPage(current => current ? {...current,
+            items: current.items.map(item => item.id === updated.id ? updated : item),
+            folder: current.folder.id === updated.id ? updated : current.folder,
+            breadcrumbs: current.breadcrumbs.map(item => item.id === updated.id ? {...item, name: updated.name} : item),
+          } : null)
+        }}/>}
     </div>
   )
 }

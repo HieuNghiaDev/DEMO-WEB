@@ -8,6 +8,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
@@ -93,7 +94,7 @@ final class DriveWorkspaceService
                 return $this->reconcile($operation, $root);
             }
             return Cache::lock('drive-v2:file:'.hash('sha256', $root.'|'.$id), 180)->block(5, function () use ($actor, $root, $key, $action, $id, $input, $upload, $hash) {
-                [$file] = $this->scoped($id, $root, $action === 'restore');
+                [$file, $chain] = $this->scoped($id, $root, $action === 'restore');
                 $creating = in_array($action, ['create_folder', 'create_client', 'upload'], true);
                 if ($creating) {
                     abort_unless($file['mimeType'] === DriveWorkspaceGateway::FOLDER && ($file['capabilities']['canAddChildren'] ?? false), 403, 'このフォルダーに項目を作成する権限がありません。');
@@ -101,12 +102,21 @@ final class DriveWorkspaceService
                     if ($action === 'create_client') abort_unless($id === $root, 422, '顧客フォルダーはデモのルート直下に作成してください。');
                 } else {
                     abort_if($id === $root || $this->protected($file), 403, 'この項目は既存の案件処理により保護されています。');
+                    if ($action === 'update_client') {
+                        abort_unless($file['mimeType'] === DriveWorkspaceGateway::FOLDER && ($file['parents'] ?? []) === [$root]
+                            && ($category = $this->customers->classification($file)), 422, '案件種別のある顧客フォルダーのみ編集できます。');
+                        abort_unless($file['capabilities']['canRename'] ?? false, 403, 'フォルダー名を変更する権限がありません。');
+                        $customerMetadata = $this->customers->updatedMetadata($file, $input, $category);
+                    }
+                    if ($action === 'rename' && $file['mimeType'] === DriveWorkspaceGateway::FOLDER
+                        && ($file['parents'] ?? []) === [$root] && ($category = $this->customers->classification($file))) {
+                        $this->customers->assertCustomerFolderName($input['name'], $category);
+                    }
                     abort_unless((string) ($file['version'] ?? '') !== '' && (string) $file['version'] === (string) ($input['expected_version'] ?? ''), 409, 'Drive上でファイルが変更されました。保存する前に再読み込みしてください。');
                     $capability = $action === 'trash' ? 'canTrash' : ($action === 'rename' ? 'canRename' : 'canEdit');
                     abort_unless($file['capabilities'][$capability] ?? false, 403, 'Google Driveでこの操作が許可されていません。');
                     if ($action === 'trash' && $file['mimeType'] === DriveWorkspaceGateway::FOLDER) {
-                        $children = $this->drive->children($id);
-                        abort_if($children['files'] !== [] || ! empty($children['nextPageToken']), 409, 'このデモでは空のフォルダーのみゴミ箱へ移動できます。');
+                        $this->assertTrashableTree($id);
                     }
                     if ($action === 'replace') {
                         abort_if(str_starts_with($file['mimeType'], 'application/vnd.google-apps.'), 422, 'Google形式のドキュメントはDriveで開いて編集してください。アップロードによる差し替えはできません。');
@@ -120,7 +130,12 @@ final class DriveWorkspaceService
                     'root_id' => $root, 'user_id' => $actor->id, 'actor_name' => $actor->employee?->full_name ?? $actor->name,
                     'request_key' => $key, 'action' => $action, 'target_id' => $id, 'input_hash' => $hash,
                     'marker' => hash('sha256', config('app.key').'|'.$root.'|'.$key),
-                    'status' => 'pending', 'before' => $this->snapshot($file),
+                    'status' => 'pending', 'before' => [
+                        ...$this->snapshot($file),
+                        // Preserve the event's location even after external moves or deletion.
+                        'ancestor_ids' => array_column($chain, 'id'),
+                        'ancestor_path' => array_map(fn ($item) => ['id' => $item['id'], 'name' => $item['name']], array_reverse($chain)),
+                    ],
                 ];
                 $operation = $action === 'create_client'
                     ? $this->customers->reserve($attributes, $root, $this->customers->details($input))
@@ -134,6 +149,7 @@ final class DriveWorkspaceService
                         $metadata = ['appProperties' => [...($file['appProperties'] ?? []), 'themis_v2_operation' => $operation->marker]];
                         if ($action === 'rename') $metadata['name'] = $input['name'];
                         if ($action === 'describe') $metadata['description'] = $input['description'];
+                        if ($action === 'update_client') $metadata += $customerMetadata;
                         if ($action === 'trash' || $action === 'restore') $metadata['trashed'] = $action === 'trash';
                         if ($action === 'replace') $metadata['mimeType'] = $file['mimeType'];
                         $changed = $this->drive->update($file, $metadata, $upload);
@@ -170,13 +186,101 @@ final class DriveWorkspaceService
     {
         $result = ['item' => $this->present($file, $root), 'operation_id' => $operation->id];
         $operation->update(['status' => 'completed', 'result' => $result]);
+        if (in_array($root, $file['parents'] ?? [], true)) {
+            Cache::forever('drive-v2:customers:generation:'.hash('sha256', $root), (string) Str::uuid());
+        }
         return $result;
     }
 
-    public function history(User $actor): array
+    public function customerChoices(User $actor, ?string $page = null, string $search = '', bool $refresh = false): array
     {
-        return DriveWorkspaceOperation::where('root_id', $this->root($actor))->latest('id')->limit(50)
-            ->get(['id', 'actor_name', 'action', 'status', 'before', 'result', 'created_at', 'updated_at'])->all();
+        // Authorize before cache access. Cached suggestions never authorize a save.
+        $root = $this->root($actor);
+        $generation = Cache::get('drive-v2:customers:generation:'.hash('sha256', $root), 'initial');
+        $key = 'drive-v2:customers:'.hash('sha256', json_encode([$root, $generation, $page, $search], JSON_THROW_ON_ERROR));
+        if ($refresh) Cache::forget($key);
+        return Cache::lock($key.':fill', 30)->block(5, fn () => Cache::remember($key, 60,
+            fn () => $this->drive->customerFolders($root, $page, $search)));
+    }
+
+    public function history(User $actor, ?string $itemId = null, ?int $beforeId = null, ?string $action = null): array
+    {
+        $root = $this->root($actor);
+        $creating = ['create_folder', 'create_client', 'upload'];
+        $query = DriveWorkspaceOperation::where('root_id', $root);
+        if ($itemId !== null) {
+            [$item, $chain] = $this->scoped($itemId, $root, true);
+            if ($item['mimeType'] === DriveWorkspaceGateway::FOLDER) {
+                if ($itemId !== $root) {
+                    $legacyIds = $this->legacyFolderHistoryIds($root, $itemId, $chain);
+                    $query->where(fn ($query) => $query->whereJsonContains('before->ancestor_ids', $itemId)
+                        ->orWhere('result->item->id', $itemId)->orWhereIn('id', $legacyIds));
+                }
+            } else {
+                // Creation targets the parent; the result identifies the uploaded file.
+                $query->where(function ($query) use ($itemId, $creating) {
+                    $query->where(fn ($query) => $query->whereNotIn('action', $creating)->where('target_id', $itemId))
+                        ->orWhere(fn ($query) => $query->whereIn('action', $creating)->where('result->item->id', $itemId));
+                });
+            }
+        }
+        if ($beforeId !== null) $query->where('id', '<', $beforeId);
+        if ($action !== null) $query->where('action', $action);
+        $records = $query->latest('id')->limit(11)
+            ->get(['id', 'actor_name', 'action', 'status', 'before', 'result', 'created_at', 'updated_at']);
+        $operations = $records->take(10)->values();
+        return ['operations' => $operations->all(), 'next_before_id' => $records->count() > 10 ? $operations->last()->id : null];
+    }
+
+    /** Read old journals without rewriting them or enumerating/downloading the Drive tree. */
+    private function legacyFolderHistoryIds(string $root, string $folderId, array $chain): array
+    {
+        $parents = [];
+        $intents = [];
+        $remember = function (array $file) use (&$parents) {
+            if (! is_string($file['id'] ?? null) || ! is_array($file['parents'] ?? null)) return;
+            $parents[$file['id']] ??= [];
+            foreach ($file['parents'] as $parent) $parents[$file['id']][$parent] = true;
+        };
+        foreach ($chain as $item) $remember($item);
+        DriveWorkspaceOperation::where('root_id', $root)->whereNull('before->ancestor_ids')
+            ->select(['id', 'target_id', 'before', 'result'])->chunkById(200, function ($records) use (&$intents, $remember) {
+                foreach ($records as $operation) {
+                    $before = $operation->before ?? [];
+                    $remember($before);
+                    $remember($operation->result['item'] ?? []);
+                    $intents[] = ['id' => $operation->id, 'target' => $operation->target_id, 'parents' => $before['parents'] ?? null];
+                }
+            });
+        $matches = [];
+        foreach ($intents as $intent) {
+            $current = $intent['target'];
+            $seen = [];
+            for ($depth = 0; $depth < 40; $depth++) {
+                if ($current === $folderId) { $matches[] = $intent['id']; break; }
+                if ($current === $root || isset($seen[$current])) break;
+                $seen[$current] = true;
+                if ($depth === 0 && is_array($intent['parents'])) {
+                    $next = $intent['parents'];
+                } else {
+                    if (! array_key_exists($current, $parents)) {
+                        try {
+                            $metadata = $this->drive->metadata($current);
+                            $parents[$current] = [];
+                            if ($metadata['mimeType'] !== 'application/vnd.google-apps.shortcut') $remember($metadata);
+                        } catch (HttpExceptionInterface $error) {
+                            if ($error->getStatusCode() !== 404) throw $error;
+                            $parents[$current] = [];
+                        }
+                    }
+                    $next = array_keys($parents[$current]);
+                }
+                // Conflicting historical parents cannot establish a reliable path.
+                if (count($next) !== 1) break;
+                $current = $next[0];
+            }
+        }
+        return $matches;
     }
 
     public function download(User $actor, string $id): array
@@ -198,6 +302,40 @@ final class DriveWorkspaceService
         return $this->protectionCache[$file['id']];
     }
 
+    /** Trash only the parent, but do not bypass legacy protection through an enclosing folder. */
+    private function assertTrashableTree(string $folder): void
+    {
+        $queue = [[$folder, 0]];
+        $seen = [$folder => true];
+        $count = 0;
+        $reads = 0;
+        $deadline = microtime(true) + 30;
+        for ($index = 0; $index < count($queue); $index++) {
+            [$parent, $depth] = $queue[$index];
+            abort_if($depth >= 40, 409, '階層が深いため、フォルダー内の保護状態を確認できません。');
+            $cursor = null;
+            $cursors = [];
+            do {
+                abort_if(++$reads > 50 || microtime(true) >= $deadline, 409, 'フォルダー内の確認が完了しませんでした。対象を小さな単位に分けてください。');
+                $page = $this->drive->children($parent, $cursor);
+                $count += count($page['files']);
+                abort_if($count > 1000, 409, '項目が多いため、安全なゴミ箱移動を確認できません。対象を小さな単位に分けてください。');
+                $this->warmProtection(array_column($page['files'], 'id'));
+                foreach ($page['files'] as $child) {
+                    abort_if($this->protected($child), 403, '保護対象の資料が含まれています。元の案件画面で操作してください。');
+                    abort_if(isset($seen[$child['id']]), 409, 'フォルダー構成を確認できません。再読み込みしてください。');
+                    $seen[$child['id']] = true;
+                    if ($child['mimeType'] === DriveWorkspaceGateway::FOLDER) $queue[] = [$child['id'], $depth + 1];
+                }
+                $cursor = $page['nextPageToken'] ?? null;
+                if ($cursor) {
+                    abort_if(isset($cursors[$cursor]), 409, 'フォルダーの全項目を確認できません。再読み込みしてください。');
+                    $cursors[$cursor] = true;
+                }
+            } while ($cursor);
+        }
+    }
+
     private function warmProtection(array $ids): void
     {
         $ids = array_values(array_filter($ids, fn ($id) => ! array_key_exists($id, $this->protectionCache)));
@@ -211,7 +349,7 @@ final class DriveWorkspaceService
 
     private function snapshot(array $file): array
     {
-        return array_intersect_key($file, array_flip(['id', 'name', 'mimeType', 'parents', 'version', 'modifiedTime', 'size', 'description', 'trashed']));
+        return array_intersect_key($file, array_flip(['id', 'name', 'mimeType', 'parents', 'version', 'createdTime', 'modifiedTime', 'size', 'description', 'trashed']));
     }
 
     private function present(array $file, string $root): array
@@ -222,6 +360,9 @@ final class DriveWorkspaceService
         return [
             ...$this->snapshot($file), 'is_folder' => $folder, 'protected' => $protected,
             'case_category' => $this->customers->classification($file),
+            'customer_info' => $folder ? $this->customers->customerInfo($file) : null,
+            'can_update_client' => $folder && ($file['parents'] ?? []) === [$root] && $this->customers->classification($file)
+                && ! $protected && ! ($file['trashed'] ?? false) && ($caps['canEdit'] ?? false) && ($caps['canRename'] ?? false) && $this->drive->canWrite(),
             'url' => $folder ? 'https://drive.google.com/drive/folders/'.$file['id'] : 'https://drive.google.com/file/d/'.$file['id'].'/view',
             'can_edit' => ! $protected && ($caps['canEdit'] ?? false) && $this->drive->canWrite(),
             'can_rename' => ! $protected && ($caps['canRename'] ?? false) && $this->drive->canWrite(),

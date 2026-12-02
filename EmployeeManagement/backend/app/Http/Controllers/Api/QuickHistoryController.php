@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Client;
 use App\Models\QuickHistoryEntry;
 use App\Services\CaseAccessService;
+use App\Services\DriveWorkspaceService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,8 @@ use Illuminate\Validation\ValidationException;
 
 class QuickHistoryController extends Controller
 {
+    public function __construct(private readonly DriveWorkspaceService $workspace) {}
+
     public function index(Request $request): JsonResponse
     {
         $this->ready();
@@ -76,6 +79,13 @@ class QuickHistoryController extends Controller
             ->header('Cache-Control', 'no-store, private');
     }
 
+    public function driveClients(Request $request): JsonResponse
+    {
+        $data = $request->validate(['q' => ['nullable', 'string', 'max:255'], 'page_token' => ['nullable', 'string', 'max:2000'], 'refresh' => ['sometimes', 'boolean']]);
+        return response()->json($this->workspace->customerChoices($request->user(), $data['page_token'] ?? null,
+            trim($data['q'] ?? ''), (bool) ($data['refresh'] ?? false)))->header('Cache-Control', 'no-store, private');
+    }
+
     public function store(Request $request): JsonResponse
     {
         $this->ready();
@@ -85,17 +95,34 @@ class QuickHistoryController extends Controller
         $data = $request->validate([
             'request_key' => ['required', 'uuid'],
             'client_id' => ['nullable', 'integer', 'min:1'],
-            'client_name' => ['required_without:client_id', 'nullable', 'string', 'max:255'],
+            'drive_folder_id' => ['nullable', 'string', 'max:160', 'regex:/^[A-Za-z0-9_-]+$/', 'prohibits:client_id'],
+            'drive_root_id' => ['prohibited'],
+            'client_name' => ['required_without_all:client_id,drive_folder_id', 'nullable', 'string', 'max:255'],
             'occurred_at' => ['required', 'date'],
             'content' => ['required', 'string', 'max:10000'],
         ]);
+        $driveRoot = ! empty($data['drive_folder_id']) ? $this->workspace->root($request->user()) : null;
+        $existing = QuickHistoryEntry::where('request_key', $data['request_key'])->first();
+        if ($existing) {
+            abort_unless(QuickHistoryEntry::visibleTo($request->user())->whereKey($existing->id)->exists(), 404);
+            $this->sameSubmission($existing, $request, $data, $driveRoot);
+            return response()->json(['entry' => $existing])->header('Cache-Control', 'no-store, private');
+        }
         $client = null;
         if (! empty($data['client_id'])) {
             abort_unless($request->user()->hasPermission('case.view'), 404);
             $client = CaseAccessService::clientsVisibleTo(Client::query(), $request->user())->findOrFail($data['client_id']);
         }
+        $driveClient = null;
+        if ($driveRoot !== null) {
+            $driveClient = $this->workspace->detail($request->user(), $data['drive_folder_id']);
+            abort_unless($driveClient['is_folder'] && ! ($driveClient['trashed'] ?? false) && ($driveClient['parents'] ?? []) === [$driveRoot],
+                422, 'デモ v2のルート直下にある顧客フォルダーを選択してください。');
+            abort_if(mb_strlen($driveClient['name']) > 255, 422, '顧客フォルダー名は255文字以内にしてください。');
+        }
         $attributes = ['client_id' => $client?->id, 'client_linked' => $client !== null,
-            'client_name' => $client?->name ?? $data['client_name'],
+            'drive_root_id' => $driveRoot, 'drive_folder_id' => $driveClient['id'] ?? null,
+            'client_name' => $driveClient['name'] ?? $client?->name ?? $data['client_name'],
             'occurred_at' => Carbon::parse($data['occurred_at'])->setTimezone(config('app.timezone'))->startOfSecond(),
             'content' => $data['content'], 'author_id' => $request->user()->id,
             'author_name' => $request->user()->employee?->full_name ?? $request->user()->name,
@@ -107,17 +134,25 @@ class QuickHistoryController extends Controller
             $entry = QuickHistoryEntry::where('request_key', $data['request_key'])->first();
             if (! $entry) throw $error;
         }
-        if ($entry->author_id !== $request->user()->id || $entry->client_id !== $attributes['client_id']
-            || ($client === null && $entry->client_name !== $attributes['client_name'])
-            || ! $entry->occurred_at->equalTo($attributes['occurred_at']) || $entry->content !== $attributes['content']) {
-            throw ValidationException::withMessages(['request_key' => 'この送信はすでに別の内容で保存されています。再読み込みして確認してください。']);
-        }
+        $this->sameSubmission($entry, $request, $data, $driveRoot);
         return response()->json(['entry' => $entry], $entry->wasRecentlyCreated ? 201 : 200)
             ->header('Cache-Control', 'no-store, private');
+    }
+
+    private function sameSubmission(QuickHistoryEntry $entry, Request $request, array $data, ?string $driveRoot): void
+    {
+        if ((int) $entry->author_id !== (int) $request->user()->id || $entry->client_id !== (isset($data['client_id']) ? (int) $data['client_id'] : null)
+            || $entry->drive_folder_id !== ($data['drive_folder_id'] ?? null) || $entry->drive_root_id !== $driveRoot
+            || (empty($data['client_id']) && empty($data['drive_folder_id']) && $entry->client_name !== $data['client_name'])
+            || ! $entry->occurred_at->equalTo(Carbon::parse($data['occurred_at'])->setTimezone(config('app.timezone'))->startOfSecond())
+            || $entry->content !== $data['content']) {
+            throw ValidationException::withMessages(['request_key' => 'この送信はすでに別の内容で保存されています。再読み込みして確認してください。']);
+        }
     }
 
     private function ready(): void
     {
         abort_unless(Schema::hasTable('quick_history_entries'), 503, 'クイック履歴は準備中です。管理者にお問い合わせください。');
+        abort_unless(Schema::hasColumn('quick_history_entries', 'drive_folder_id'), 503, 'クイック履歴のデータベース更新が必要です。');
     }
 }

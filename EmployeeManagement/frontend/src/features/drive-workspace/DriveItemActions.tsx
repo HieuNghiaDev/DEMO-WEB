@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Download, ExternalLink, MoreHorizontal, Pencil, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { Download, ExternalLink, History, MoreHorizontal, Pencil, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { IconButton } from '../../components/ui'
 import { safeDriveUrl, type DriveAction, type DriveItem } from './api'
 
-export default function DriveItemActions({item, trashed, disabled, onAction, onDownload}: {
+export default function DriveItemActions({item, trashed, disabled, onAction, onDownload, onHistory}: {
   item: DriveItem; trashed: boolean; disabled: boolean
   onAction: (action: DriveAction, item: DriveItem, editText?: boolean) => void
   onDownload: (item: DriveItem) => void
+  onHistory: (item: DriveItem) => void
 }) {
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -47,6 +48,7 @@ export default function DriveItemActions({item, trashed, disabled, onAction, onD
   }
   const entries: {label:string;icon:ReactNode;run?:()=>void;href?:string;danger?:boolean}[] = []
   if (url) entries.push({label:'Driveで開く',icon:<ExternalLink size={15}/>,href:url})
+  entries.push({label:'操作履歴',icon:<History size={15}/>,run:()=>onHistory(item)})
   if (!trashed && item.can_download) entries.push({label:'ダウンロード',icon:<Download size={15}/>,run:()=>onDownload(item)})
   if (trashed) {
     if (item.can_edit) entries.push({label:'復元',icon:<RotateCcw size={15}/>,run:()=>onAction('restore',item)})
