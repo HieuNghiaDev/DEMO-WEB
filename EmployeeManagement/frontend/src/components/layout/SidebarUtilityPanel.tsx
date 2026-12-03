@@ -7,7 +7,7 @@ export default function SidebarUtilityPanel() {
   const { t } = useTranslation()
 
   return (
-    <div className="sidebar-utility-panel my-3 flex w-full shrink-0 items-center gap-2">
+    <div className="sidebar-utility-panel my-2.5 flex w-full shrink-0 items-center gap-2">
       <button
         type="button"
         disabled

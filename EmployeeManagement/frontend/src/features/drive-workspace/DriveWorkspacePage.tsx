@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
-  ArrowUpLeft,
+  ArrowLeft,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -16,16 +16,19 @@ import {
   FolderOpen,
   FolderSync,
   History,
+  Info,
   Loader2,
+  MapPin,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
   Trash2,
+  UserRound,
   X,
 } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
-import { Button, EmptyState, IconButton } from '../../components/ui'
+import { Button, EmptyState } from '../../components/ui'
 import DriveWorkspaceDialog, { type WorkspaceDialog } from './DriveWorkspaceDialog'
 import {
   driveError,
@@ -104,7 +107,11 @@ function getItemVisual(item: DriveItem): {
     mime.includes('csv') ||
     /\.(xlsx?|csv)$/.test(lower)
   ) {
-    return { tone: 'sheet', typeLabel: lower.endsWith('.csv') ? 'CSV' : 'Excel', Icon: FileSpreadsheet }
+    return {
+      tone: 'sheet',
+      typeLabel: lower.endsWith('.csv') ? 'CSV' : 'Excel',
+      Icon: FileSpreadsheet,
+    }
   }
   if (
     mime.includes('word') ||
@@ -125,10 +132,10 @@ function getItemVisual(item: DriveItem): {
 export default function DriveWorkspacePage() {
   const { user } = useAuth()
   const allowed = user?.permission_names.includes('case.view') ?? false
-  return <DriveWorkspace allowed={allowed}/>
+  return <DriveWorkspace allowed={allowed} />
 }
 
-export function DriveWorkspace({allowed}: {allowed: boolean}) {
+export function DriveWorkspace({ allowed }: { allowed: boolean }) {
   const [params, setParams] = useSearchParams()
   const folder = params.get('folder') ?? ''
   const [search, setSearch] = useState('')
@@ -208,11 +215,14 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
   }
 
   function showTrash(value: boolean) {
-    // A previous search/type filter must not hide the item the user wants to restore.
     actionRequest.current?.abort()
     setBusy(null)
-    setSearch(''); setQuery(''); setCasePrefix(''); setKindFilter('all')
-    setPagination({key: '', index: 0}); setTrashed(value)
+    setSearch('')
+    setQuery('')
+    setCasePrefix('')
+    setKindFilter('all')
+    setPagination({ key: '', index: 0 })
+    setTrashed(value)
   }
 
   async function nextPage() {
@@ -322,6 +332,7 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
     pagination.key === pagingKey ? pagination.index : 0,
   )
   const visibleItems = listed.items
+  const animationBatchKey = `${pagingKey}|${listed.index}`
 
   const parentBreadcrumb =
     page && page.breadcrumbs.length > 1 ? page.breadcrumbs[page.breadcrumbs.length - 2] : null
@@ -339,11 +350,11 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
 
   return (
     <div className="drive-v2">
-      {/* ── Compact Command Header ─────────────────────────────────── */}
+      {/* ── Command Header ─────────────────────────────────────────── */}
       <header className="drive-v2-header">
         <div className="drive-v2-header-main">
           <div className="drive-v2-icon-box" aria-hidden="true">
-            <FolderSync size={19} />
+            <FolderSync size={20} />
           </div>
           <div className="drive-v2-title-group">
             <div className="drive-v2-kicker-row">
@@ -353,10 +364,8 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
                 {trashed ? 'ゴミ箱表示中' : 'Drive直接連携'}
               </span>
             </div>
-            <div className="drive-v2-heading-line">
-              <h1>デモ：案件管理 v2</h1>
-              <p>元のフォルダー構成とファイル名をそのまま表示し、操作はGoogle Driveに直接反映されます。</p>
-            </div>
+            <h1>デモ：案件管理 v2</h1>
+            <p>元のフォルダー構成とファイル名をそのまま表示し、操作はGoogle Driveに直接反映されます。</p>
           </div>
         </div>
 
@@ -364,10 +373,12 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
           {page && (
             <div className="drive-v2-stats-strip" aria-label="フォルダー統計">
               <div className="drive-v2-stat-chip">
+                <Folder size={12.5} className="drive-v2-stat-icon" aria-hidden="true" />
                 <span>フォルダー</span>
                 <strong>{counts.folders}</strong>
               </div>
               <div className="drive-v2-stat-chip">
+                <FileText size={12.5} className="drive-v2-stat-icon" aria-hidden="true" />
                 <span>ファイル</span>
                 <strong>{counts.files}</strong>
               </div>
@@ -421,11 +432,29 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
             <CheckCircle2 size={15} aria-hidden="true" />
             <span>{notice}</span>
           </div>
-          {recentTrash && <div className="drive-v2-notice-actions">
-            <Button variant="outline" size="sm" disabled={!ready || busy !== null}
-              icon={<RotateCcw size={14}/>} onClick={() => void open('restore', recentTrash)}>元に戻す</Button>
-            {!trashed && <Button variant="outline" size="sm" icon={<Trash2 size={14}/>} onClick={() => showTrash(true)}>ゴミ箱を開く</Button>}
-          </div>}
+          {recentTrash && (
+            <div className="drive-v2-notice-actions">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!ready || busy !== null}
+                icon={<RotateCcw size={14} />}
+                onClick={() => void open('restore', recentTrash)}
+              >
+                元に戻す
+              </Button>
+              {!trashed && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={<Trash2 size={14} />}
+                  onClick={() => showTrash(true)}
+                >
+                  ゴミ箱を開く
+                </Button>
+              )}
+            </div>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -438,71 +467,119 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
       )}
 
       {/* ── Main Drive Explorer Workspace ──────────────────────────── */}
-      <section className="drive-v2-browser" aria-label="Google Driveの案件フォルダー">
+      <section
+        className={`drive-v2-browser ${trashed ? 'is-trash-mode' : ''}`}
+        aria-label="Google Driveの案件フォルダー"
+      >
         {/* Tier 1: Path & Breadcrumb Bar */}
         <div className="drive-v2-pathbar">
-          <div className="drive-v2-pathbar-left">
+          <div className="drive-v2-path-track">
             {parentBreadcrumb && (
               <button
                 type="button"
                 className="drive-v2-up-btn"
                 onClick={() => navigate(parentBreadcrumb.id)}
                 title={`${parentBreadcrumb.name}へ戻る`}
+                aria-label={`${parentBreadcrumb.name}へ戻る`}
               >
-                <ArrowUpLeft size={13.5} aria-hidden="true" />
-                <span>上の階層へ</span>
+                <ArrowLeft size={13.5} aria-hidden="true" />
+                <span>戻る</span>
               </button>
             )}
             <nav className="drive-v2-breadcrumbs" aria-label="フォルダーの階層">
-              {page?.breadcrumbs.map((part, index) => {
-                const isCurrent = part.id === page.folder.id
-                return (
-                  <span key={part.id} className="drive-v2-crumb-item">
-                    {index > 0 && (
-                      <ChevronRight size={13} className="drive-v2-crumb-sep" aria-hidden="true" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => navigate(part.id)}
-                      aria-current={isCurrent ? 'location' : undefined}
-                      className={`drive-v2-crumb-btn ${isCurrent ? 'is-current' : ''}`}
-                    >
-                      {isCurrent ? (
-                        <FolderOpen size={13.5} aria-hidden="true" />
-                      ) : (
-                        <Folder size={13} aria-hidden="true" />
+              <ol className="drive-v2-breadcrumbs-list">
+                {page?.breadcrumbs.map((part, index) => {
+                  const isCurrent = part.id === page.folder.id
+                  return (
+                    <li key={part.id} className="drive-v2-crumb-item">
+                      {index > 0 && (
+                        <ChevronRight size={13} className="drive-v2-crumb-sep" aria-hidden="true" />
                       )}
-                      <span>{part.name}</span>
-                      {index === 0 && <em className="drive-v2-root-tag">ROOT</em>}
-                    </button>
-                  </span>
-                )
-              })}
+                      <button
+                        type="button"
+                        onClick={() => navigate(part.id)}
+                        aria-current={isCurrent ? 'location' : undefined}
+                        title={part.name}
+                        className={`drive-v2-crumb-btn ${isCurrent ? 'is-current' : ''}`}
+                      >
+                        {isCurrent ? (
+                          <FolderOpen size={13.5} aria-hidden="true" />
+                        ) : (
+                          <Folder size={13} aria-hidden="true" />
+                        )}
+                        <span className="drive-v2-crumb-label">{part.name}</span>
+                        {index === 0 && <em className="drive-v2-root-tag">ROOT</em>}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ol>
             </nav>
           </div>
 
-          {page && !isAtRoot && <Button variant="outline" size="sm" onClick={() => setDetailItem(page.folder)}>詳細</Button>}
-          {currentFolderDriveUrl && (
-            <a
-              href={currentFolderDriveUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="drive-v2-folder-ext"
-            >
-              <ExternalLink size={12.5} aria-hidden="true" />
-              <span>現在のフォルダーをDriveで開く</span>
-            </a>
-          )}
+          <div className="drive-v2-pathbar-right" role="group" aria-label="現在のフォルダー操作">
+            {page && !isAtRoot && (
+              <button
+                type="button"
+                className="drive-v2-path-action"
+                onClick={() => setDetailItem(page.folder)}
+                title="現在のフォルダーの詳細を表示"
+              >
+                <Info size={13.5} aria-hidden="true" />
+                <span>詳細</span>
+              </button>
+            )}
+            {currentFolderDriveUrl && (
+              <a
+                href={currentFolderDriveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="drive-v2-path-action"
+                title="現在のフォルダーをGoogle Driveで開く"
+                aria-label="現在のフォルダーをDriveで開く"
+              >
+                <ExternalLink size={13} aria-hidden="true" />
+                <span>Driveで開く</span>
+              </a>
+            )}
+          </div>
         </div>
 
-        <DriveWorkspaceToolbar search={search} query={query} onSearch={setSearch}
-          onSubmit={() => {setPagination({key: '', index: 0}); setQuery(search.trim())}}
-          onClear={() => {setSearch(''); setQuery(''); setPagination({key: '', index: 0})}}
-          casePrefix={casePrefix} onCasePrefix={value => {setCasePrefix(value); setPagination({key: '', index: 0})}}
-          isAtRoot={isAtRoot} caseTypes={page?.case_types ?? []} kind={kindFilter}
-          onKind={value => {setKindFilter(value); setPagination({key: '', index: 0})}}
-          counts={counts} ready={ready} trashed={trashed} onTrash={showTrash}
-          canAdd={Boolean(page?.folder.can_add)} onCreate={action => {if (page) setDialog({action, item: page.folder})}}/>
+        {/* Tier 2: Search, Creation & Filter Toolbar */}
+        <DriveWorkspaceToolbar
+          search={search}
+          query={query}
+          onSearch={setSearch}
+          onSubmit={() => {
+            setPagination({ key: '', index: 0 })
+            setQuery(search.trim())
+          }}
+          onClear={() => {
+            setSearch('')
+            setQuery('')
+            setPagination({ key: '', index: 0 })
+          }}
+          casePrefix={casePrefix}
+          onCasePrefix={value => {
+            setCasePrefix(value)
+            setPagination({ key: '', index: 0 })
+          }}
+          isAtRoot={isAtRoot}
+          caseTypes={page?.case_types ?? []}
+          kind={kindFilter}
+          onKind={value => {
+            setKindFilter(value)
+            setPagination({ key: '', index: 0 })
+          }}
+          counts={counts}
+          ready={ready}
+          trashed={trashed}
+          onTrash={showTrash}
+          canAdd={Boolean(page?.folder.can_add)}
+          onCreate={action => {
+            if (page) setDialog({ action, item: page.folder })
+          }}
+        />
 
         {/* Active Search / Trash Context Strip */}
         {(query || trashed || casePrefix) && (
@@ -549,9 +626,21 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
         {/* Tier 3: High-Density Operational File & Folder Table */}
         <div className="drive-v2-list" aria-busy={loading}>
           {loading ? (
-            <div role="status" className="drive-v2-empty">
-              <Loader2 size={20} className="drive-v2-spin" aria-hidden="true" />
-              <p>Driveのフォルダーを読み込み中…</p>
+            <div role="status" className="drive-v2-loading-shell">
+              <div className="drive-v2-loading-caption">
+                <Loader2 size={15} className="drive-v2-spin" aria-hidden="true" />
+                <span>Driveのフォルダーを読み込み中…</span>
+              </div>
+              <div className="drive-v2-skeleton-list" aria-hidden="true">
+                {Array.from({ length: 6 }, (_, i) => (
+                  <div key={i} className="drive-v2-skeleton-row">
+                    <span className="drive-v2-sk-icon" />
+                    <span className="drive-v2-sk-main" />
+                    <span className="drive-v2-sk-pill" />
+                    <span className="drive-v2-sk-meta" />
+                  </div>
+                ))}
+              </div>
             </div>
           ) : ready && visibleItems.length === 0 ? (
             <div className="drive-v2-empty-wrap">
@@ -563,8 +652,18 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
                     ? '選択した種別の項目はありません'
                     : '該当する項目がありません'
                 }
-                description={trashed ? 'このフォルダー直下の項目を表示しています。検索条件がある場合は解除して確認してください。' : 'フォルダーの作成、ファイルのアップロード、または検索条件の解除をお試しください。'}
-                action={trashed ? <Button variant="outline" size="sm" onClick={() => showTrash(false)}>通常の一覧に戻る</Button> : undefined}
+                description={
+                  trashed
+                    ? 'このフォルダー直下の項目を表示しています。検索条件がある場合は解除して確認してください。'
+                    : 'フォルダーの作成、ファイルのアップロード、または検索条件の解除をお試しください。'
+                }
+                action={
+                  trashed ? (
+                    <Button variant="outline" size="sm" onClick={() => showTrash(false)}>
+                      通常の一覧に戻る
+                    </Button>
+                  ) : undefined
+                }
               />
             </div>
           ) : (
@@ -593,19 +692,22 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
                       </th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {visibleItems.map(item => {
+                  <tbody key={animationBatchKey}>
+                    {visibleItems.map((item, idx) => {
                       const visual = getItemVisual(item)
                       const ItemIcon = visual.Icon
-                      const customNote = extractCustomNote(item.description)
-                      const itemDriveUrl = safeDriveUrl(item.url)
+                      const customNote = item.is_folder ? '' : extractCustomNote(item.description)
+                      const catPrefix = item.case_category?.prefix.toLowerCase() ?? ''
+                      const clientName = item.customer_info?.client_name?.trim() ?? ''
+                      const clientAddress = item.customer_info?.client_address?.trim() ?? ''
 
                       return (
                         <tr
                           key={item.id}
+                          style={{ '--row-index': idx } as CSSProperties}
                           className={`drive-v2-row ${item.is_folder ? 'is-folder' : 'is-file'} ${
-                            busy === item.id ? 'is-busy' : ''
-                          }`}
+                            catPrefix ? `has-cat drive-v2-row--${catPrefix}` : ''
+                          } ${busy === item.id ? 'is-busy' : ''}`}
                           aria-label={item.name}
                           onClick={event => {
                             if (
@@ -620,11 +722,13 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
                             }
                           }}
                         >
-                          {/* Col 1: Name + Optional User Memo */}
+                          {/* Col 1: Name + Structured Client Sub-line */}
                           <th scope="row" className="drive-v2-cell-name">
                             <div className="drive-v2-name">
                               <div
-                                className={`drive-v2-item-icon drive-v2-item-icon--${visual.tone}`}
+                                className={`drive-v2-item-icon drive-v2-item-icon--${visual.tone} ${
+                                  catPrefix ? `is-cat-${catPrefix}` : ''
+                                }`}
                                 aria-hidden="true"
                               >
                                 <ItemIcon size={16} />
@@ -657,10 +761,30 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
                                     </span>
                                   )}
                                 </div>
-                                {customNote && (
-                                  <p className="drive-v2-item-note" title={customNote}>
-                                    {customNote}
-                                  </p>
+
+                                {(clientName || clientAddress || customNote) && (
+                                  <div className="drive-v2-submeta">
+                                    {clientName && (
+                                      <span className="drive-v2-submeta-item">
+                                        <UserRound size={11} aria-hidden="true" />
+                                        <span>{clientName}</span>
+                                      </span>
+                                    )}
+                                    {clientAddress && (
+                                      <span className="drive-v2-submeta-item">
+                                        <MapPin size={11} aria-hidden="true" />
+                                        <span>{clientAddress}</span>
+                                      </span>
+                                    )}
+                                    {customNote && (
+                                      <span
+                                        className="drive-v2-submeta-note"
+                                        title={customNote}
+                                      >
+                                        {customNote}
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -670,7 +794,7 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
                           <td className="drive-v2-cell-kind">
                             {item.case_category ? (
                               <span
-                                className={`drive-v2-cat-pill drive-v2-cat-pill--${item.case_category.prefix.toLowerCase()}`}
+                                className={`drive-v2-cat-pill drive-v2-cat-pill--${catPrefix}`}
                               >
                                 <code>{item.case_category.reference}</code>
                                 <span>{item.case_category.name}</span>
@@ -696,34 +820,20 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
                             <time dateTime={item.modifiedTime}>{time(item.modifiedTime)}</time>
                           </td>
 
-                          {/* Col 5: Quick Open + Action Menu */}
+                          {/* Col 5: Compact Action Menu */}
                           <td className="drive-v2-cell-actions">
                             <div className="drive-v2-row-actions-wrap" data-row-actions>
-                              {item.is_folder && <Button variant="outline" size="sm" onClick={() => setDetailItem(item)}>詳細</Button>}
-                              {trashed ? item.can_edit && <Button variant="outline" size="sm" icon={<RotateCcw size={14}/>}
-                                disabled={busy !== null} onClick={() => void open('restore', item)}>復元</Button>
-                                : item.can_trash && <IconButton variant="ghost" size="sm" className="drive-v2-trash-item"
-                                  aria-label={`${item.name}をゴミ箱へ移動`} disabled={busy !== null}
-                                  onClick={() => void open('trash', item)}><Trash2 size={16}/></IconButton>}
-                              {itemDriveUrl && (
-                                <a
-                                  href={itemDriveUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="drive-v2-quick-drive"
-                                  aria-label={`${item.name}をDriveで開く`}
-                                  title="Google Driveで開く"
-                                >
-                                  <ExternalLink size={14} />
-                                </a>
-                              )}
                               <DriveItemActions
                                 item={item}
                                 trashed={trashed}
                                 disabled={busy !== null}
+                                onDetail={target => setDetailItem(target)}
                                 onAction={(action, target, text) => void open(action, target, text)}
                                 onDownload={target => void download(target)}
-                                onHistory={target => {setHistoryItem(target); setShowHistory(true)}}
+                                onHistory={target => {
+                                  setHistoryItem(target)
+                                  setShowHistory(true)
+                                }}
                               />
                             </div>
                           </td>
@@ -777,17 +887,35 @@ export function DriveWorkspace({allowed}: {allowed: boolean}) {
         />
       )}
 
-      {showHistory && <DriveOperationHistory item={historyItem} onClose={() => setShowHistory(false)} />}
-      {detailItem && <DriveCustomerDetails key={detailItem.id} item={detailItem} caseTypes={page?.case_types ?? []}
-        onClose={() => setDetailItem(null)}
-        onDescribe={target => {setDetailItem(null); void open('describe', target)}}
-        onSaved={updated => {
-          setPage(current => current ? {...current,
-            items: current.items.map(item => item.id === updated.id ? updated : item),
-            folder: current.folder.id === updated.id ? updated : current.folder,
-            breadcrumbs: current.breadcrumbs.map(item => item.id === updated.id ? {...item, name: updated.name} : item),
-          } : null)
-        }}/>}
+      {showHistory && (
+        <DriveOperationHistory item={historyItem} onClose={() => setShowHistory(false)} />
+      )}
+      {detailItem && (
+        <DriveCustomerDetails
+          key={detailItem.id}
+          item={detailItem}
+          caseTypes={page?.case_types ?? []}
+          onClose={() => setDetailItem(null)}
+          onDescribe={target => {
+            setDetailItem(null)
+            void open('describe', target)
+          }}
+          onSaved={updated => {
+            setPage(current =>
+              current
+                ? {
+                    ...current,
+                    items: current.items.map(item => (item.id === updated.id ? updated : item)),
+                    folder: current.folder.id === updated.id ? updated : current.folder,
+                    breadcrumbs: current.breadcrumbs.map(item =>
+                      item.id === updated.id ? { ...item, name: updated.name } : item,
+                    ),
+                  }
+                : null,
+            )
+          }}
+        />
+      )}
     </div>
   )
 }

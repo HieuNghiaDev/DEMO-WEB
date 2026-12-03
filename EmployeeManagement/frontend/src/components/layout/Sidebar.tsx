@@ -27,33 +27,33 @@ function SidebarItem({ path, name, icon: Icon, onSelect, paused = false }: {
       end={path === '/'}
       onClick={onSelect}
       className={({ isActive }) =>
-        `group relative flex min-h-[42px] items-center gap-3 rounded-xl px-3.5 py-2 text-[13.5px] font-medium transition-all duration-200 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+        `themis-nav-item group relative flex min-h-[40px] items-center gap-3 rounded-xl px-3.5 py-1.5 text-[13.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tm-primary)] ${
           isActive
-            ? 'text-white font-semibold'
-            : 'text-slate-600 hover:bg-indigo-50/80 hover:text-indigo-800 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-100'
+            ? 'is-active text-white font-semibold'
+            : 'font-semibold text-slate-800 hover:text-[#312e81] dark:font-medium dark:text-slate-300 dark:hover:text-white'
         }`
       }
     >
       {({ isActive }) => (
         <>
           <span
-            className={`themis-sidebar-active absolute inset-0 rounded-xl transition-opacity pointer-events-none ${
-              isActive ? 'opacity-100' : 'opacity-0'
+            className={`themis-sidebar-active absolute inset-0 rounded-xl pointer-events-none ${
+              isActive ? 'is-visible opacity-100' : 'opacity-0'
             }`}
             aria-hidden="true"
           />
 
           <Icon
             size={18}
-            strokeWidth={isActive ? 2.2 : 1.8}
-            className={`relative z-10 shrink-0 transition-colors duration-200 ${
+            strokeWidth={isActive ? 2.3 : 2}
+            className={`themis-nav-icon relative z-10 shrink-0 ${
               isActive
                 ? 'text-white'
-                : 'text-slate-500 group-hover:text-indigo-600 dark:text-slate-400 dark:group-hover:text-indigo-400'
+                : 'text-slate-700 group-hover:text-[var(--tm-primary)] dark:text-slate-400 dark:group-hover:text-indigo-400'
             }`}
             aria-hidden="true"
           />
-          <span className="relative z-10 min-w-0 flex-1 truncate">{name}</span>
+          <span className="themis-nav-label relative z-10 min-w-0 flex-1 truncate">{name}</span>
           {paused && <span className="themis-sidebar-paused relative z-10 shrink-0">一時停止</span>}
         </>
       )}
@@ -138,7 +138,7 @@ export default function Sidebar() {
   }
 
   return <>
-    <header className="fixed inset-x-0 top-0 z-30 flex h-[calc(56px+env(safe-area-inset-top))] items-center justify-between border-b border-slate-200/90 bg-white/95 px-3 pt-[env(safe-area-inset-top)] shadow-xs backdrop-blur-sm xl:hidden dark:border-tm-border dark:bg-tm-sidebar/95 dark:shadow-none">
+    <header className="fixed inset-x-0 top-0 z-30 flex h-[calc(56px+env(safe-area-inset-top))] items-center justify-between border-b border-[var(--tm-border)] bg-[var(--tm-sidebar)]/95 px-3 pt-[env(safe-area-inset-top)] shadow-xs backdrop-blur-sm xl:hidden dark:border-tm-border dark:bg-tm-sidebar/95 dark:shadow-none">
       <button ref={triggerRef} type="button" onClick={() => setIsOpen(true)} aria-label={t('sidebar.openMenu')} aria-expanded={isOpen} aria-controls="main-sidebar"
         className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-tm-border dark:bg-tm-surface dark:text-slate-100 dark:shadow-none">
         <Menu size={20} />
@@ -162,38 +162,39 @@ export default function Sidebar() {
     </header>
     {isOpen && <button type="button" onClick={closeMenu} aria-label={t('sidebar.closeMenu')} className="fixed inset-0 z-40 bg-slate-950/50 xl:hidden" />}
     <aside ref={sidebarRef} id="main-sidebar" aria-label={t('sidebar.mainMenu')}
-      className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-[84vw] max-w-[320px] shrink-0 flex-col border-r border-slate-200/90 bg-white p-3.5 text-slate-700 shadow-xs transition-[transform,visibility] duration-200 motion-reduce:transition-none dark:border-tm-border dark:bg-tm-sidebar dark:text-slate-200 xl:sticky xl:top-0 xl:w-64 xl:max-w-none xl:visible xl:translate-x-0 ${isOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
-      <div className="flex shrink-0 items-center gap-3 px-1 py-1.5">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 p-1.5 ring-1 ring-indigo-200/80 dark:bg-indigo-500/15 dark:ring-indigo-500/30">
+      className={`themis-sidebar-shell fixed inset-y-0 left-0 z-50 h-dvh w-[84vw] max-w-[320px] shrink-0 border-r border-[var(--tm-border)] bg-[var(--tm-sidebar)] text-[var(--tm-text-primary)] transition-[transform,visibility] duration-200 motion-reduce:transition-none dark:border-tm-border dark:bg-tm-sidebar dark:text-slate-200 xl:static xl:h-auto xl:w-64 xl:max-w-none xl:self-stretch xl:visible xl:translate-x-0 ${isOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
+      <div className="flex h-full flex-col p-3.5 xl:sticky xl:top-0 xl:h-dvh">
+      <div className="themis-sidebar-brand flex shrink-0 items-center gap-3 px-1 py-1.5">
+        <div className="themis-sidebar-logo flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--tm-surface-elevated)] p-1.5 ring-1 ring-[var(--tm-border)] dark:bg-indigo-500/15 dark:ring-indigo-500/35">
           <img src={`${import.meta.env.BASE_URL}images/logoTHEMIS.png`} alt="THEMIS HQ" className="h-full w-full object-contain" />
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[16px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-none">THEMIS HQ</p>
-          <p className="mt-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 tracking-wide">合同法律事務所</p>
+          <p className="mt-1 text-[11px] font-bold text-[var(--tm-primary)] dark:text-indigo-400 tracking-wide">合同法律事務所</p>
         </div>
         {showNotificationBell && <div className="hidden xl:block"><NotificationBell /></div>}
-        <button type="button" onClick={closeMenu} aria-label={t('sidebar.closeMenu')} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-white/[0.06] dark:hover:text-slate-200 xl:hidden"><X size={18} /></button>
+        <button type="button" onClick={closeMenu} aria-label={t('sidebar.closeMenu')} className="rounded-lg p-1.5 text-slate-600 hover:bg-[var(--tm-surface-hover)] hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-[var(--tm-primary)] dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-slate-200 xl:hidden"><X size={18} /></button>
       </div>
       <SidebarUtilityPanel />
       <nav className="flex min-h-0 flex-1 flex-col" aria-label={t('sidebar.workspaceAndSystem')}>
         <div className="themis-sidebar-workspace min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mb-2 mt-2 flex items-baseline justify-between gap-2 px-3 text-[11px] font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase">
-          <span>{t('sidebar.workspace')}</span><span className="tracking-widest text-[10px] text-slate-400 dark:text-slate-500">WORKSPACE</span>
+        <div className="mb-1.5 mt-1 flex items-baseline justify-between gap-2 px-3 text-[11px] font-bold tracking-wider text-[var(--tm-text-muted)] dark:text-slate-400 uppercase">
+          <span>{t('sidebar.workspace')}</span><span className="tracking-widest text-[10px] font-semibold text-[var(--tm-text-dim)] dark:text-slate-500">WORKSPACE</span>
         </div>
-        <div className="space-y-1">{menuItems.map((item) => <SidebarItem key={item.path} {...item} onSelect={closeMenu} />)}</div>
+        <div className="space-y-0.5">{menuItems.map((item) => <SidebarItem key={item.path} {...item} onSelect={closeMenu} />)}</div>
         </div>
-        <div className="shrink-0 border-t border-slate-200 pt-2 dark:border-white/[0.08]">
-        <div className="mb-2 flex items-baseline justify-between gap-2 px-3 text-[11px] font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase">
-          <span>{t('sidebar.system')}</span><span className="tracking-widest text-[10px] text-slate-400 dark:text-slate-500">SYSTEM</span>
+        <div className="shrink-0 border-t border-[var(--tm-border-subtle)] pt-2 dark:border-white/[0.08]">
+        <div className="mb-1.5 flex items-baseline justify-between gap-2 px-3 text-[11px] font-bold tracking-wider text-[var(--tm-text-muted)] dark:text-slate-400 uppercase">
+          <span>{t('sidebar.system')}</span><span className="tracking-widest text-[10px] font-semibold text-[var(--tm-text-dim)] dark:text-slate-500">SYSTEM</span>
         </div>
         <SidebarItem path="/system" name={t('navigation.settings')} icon={Settings} onSelect={closeMenu} />
         {canViewDeveloperConsole && <SidebarItem path="/developer" name="開発者" icon={Code2} onSelect={closeMenu} />}
         </div>
       </nav>
-      <div className="mt-4 shrink-0 border-t border-slate-200/90 pt-3 dark:border-white/[0.08]">
-        <div className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-50 via-white to-indigo-50/50 p-2 shadow-xs transition-all duration-150 hover:border-indigo-300 hover:shadow-sm dark:!bg-none dark:!bg-tm-surface dark:border-tm-border dark:shadow-none dark:hover:border-tm-border-strong dark:hover:shadow-none">
+      <div className="mt-3 shrink-0 border-t border-[var(--tm-border-subtle)] pt-2.5 dark:border-white/[0.08]">
+        <div className="themis-sidebar-profile flex items-center gap-2.5 rounded-xl border border-[var(--tm-border)] bg-[var(--tm-surface-elevated)] p-2 dark:bg-tm-surface dark:border-tm-border">
           <NavLink to="/system?section=account" onClick={closeMenu} aria-label={t('sidebar.accountSettings', { name: employeeName })}
-            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tm-primary)]">
           <UserAvatar
             name={employeeName}
             stableKey={user?.employee?.id ?? user?.id}
@@ -203,14 +204,15 @@ export default function Sidebar() {
           />
           <div className="min-w-0 flex-1">
             <p title={employeeName} className="truncate text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">{employeeName}</p>
-            <p className="mt-0.5 truncate font-mono text-[11px] font-bold text-indigo-600 dark:text-indigo-400">{employeeCode}</p>
+            <p className="mt-0.5 truncate font-mono text-[11px] font-bold text-[var(--tm-primary)] dark:text-indigo-400">{employeeCode}</p>
           </div>
           </NavLink>
           <button type="button" onClick={() => setIsLogoutConfirmationOpen(true)} disabled={isLoggingOut} aria-label={t('common.logout')} title={t('common.logout')}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors duration-150 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 disabled:cursor-wait disabled:opacity-60 dark:text-slate-400 dark:hover:bg-rose-500/15 dark:hover:text-rose-300">
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors duration-150 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 disabled:cursor-wait disabled:opacity-60 dark:text-slate-400 dark:hover:bg-rose-500/15 dark:hover:text-rose-300">
             <LogOut size={15} aria-hidden="true" />
           </button>
         </div>
+      </div>
       </div>
     </aside>
     {isLogoutConfirmationOpen && <LogoutConfirmationDialog isLoggingOut={isLoggingOut} onCancel={() => setIsLogoutConfirmationOpen(false)} onConfirm={() => void handleLogout()} />}

@@ -987,10 +987,16 @@
   overflow-y: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--tm-border-strong) transparent;
+  scrollbar-width: none;
   padding: 17px var(--history-drawer-inset) 24px;
+}
+
+@supports not (scrollbar-width: none) {
+  .cm-history-drawer-body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 
 .cm-history-drawer-footer {

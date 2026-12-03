@@ -34,6 +34,7 @@ export function loadTypeScript(entry, replacements = new Map()) {
     }).outputText
     const external = createRequire(filename)
     compileFunction(compiled, ['require', 'module', 'exports'], { filename })(specifier => {
+      if (replacements.has(specifier)) return replacements.get(specifier)
       if (!specifier.startsWith('.')) return external(specifier)
       const base = resolve(dirname(filename), specifier)
       const dependency = [base, `${base}.ts`, `${base}.tsx`].find(path => existsSync(path))

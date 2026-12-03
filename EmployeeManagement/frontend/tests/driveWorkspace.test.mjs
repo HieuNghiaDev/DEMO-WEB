@@ -86,7 +86,12 @@ test('editing dialogs keep original name, explain trash/revision semantics and a
   assert.match(render({action:'trash',item}),/完全には削除されません/)
   assert.match(render({action:'replace',item,text:'日本語・tiếng Việt'}),/日本語・tiếng Việt/)
   assert.match(render({action:'replace',item,text:'x'}),/更新前のファイルの版も保存されます/)
-  assert.match(render({action:'create_client',item}),/顧客コード（自動採番）/)
+  assert.match(render({action:'create_client',item}),/顧客コード（変更可）/)
+  assert.match(render({action:'create_client',item}),/案件メモ・対応状況/)
+  const customerFolder={id:'c1',name:'グエン（大阪・在留申請）・Z1',is_folder:true,case_category:{prefix:'Z',name:'在留申請',reference:'Z1'},description:'氏名：NGUYEN\n住所：大阪\n申請準備中',customer_info:{client_name:'NGUYEN',client_name_kana:'グエン',client_region:'大阪',client_address:'大阪',case_prefix:'Z',memo:'申請準備中'}}
+  const describeHtml=render({action:'describe',item:customerFolder})
+  assert.match(describeHtml,/申請準備中/)
+  assert.doesNotMatch(describeHtml,/氏名：NGUYEN/)
 })
 
 test('customer form validates basic data, normalizes kana and leaves reference allocation to the server',()=>{
@@ -96,7 +101,89 @@ test('customer form validates basic data, normalizes kana and leaves reference a
   assert.deepEqual(driveClientErrors(draft,types),{})
   assert.equal(normalizeKana(draft.client_name_kana),'チャン チー クオン')
   assert.equal(normalizeKana('ﾁｬﾝ'),'チャン')
+  assert.deepEqual(driveClientErrors({...draft,client_reference:'R-007'},types),{})
+  for (const code of ['R0','KT2','R1000000000','bad']) assert.ok(driveClientErrors({...draft,client_reference:code},types).client_reference)
   assert.equal(Object.keys(driveClientErrors({client_name:'',client_name_kana:'latin',client_address:'',case_prefix:'XX'},types)).length,4)
+})
+
+test('reference preview uses authenticated read-only transport and preserves cancellation and requested code',async()=>{
+  const calls=[]
+  const transport={get:async (...args)=>{calls.push(args);return {data:{reference:'R49',available:true,suggested_reference:'R49'}}}}
+  const {driveWorkspaceApi}=loadTypeScript(feature('api.ts'),new Map([[resolve('src/services/api.ts'),transport]]))
+  const {signal}=new AbortController()
+  assert.equal((await driveWorkspaceApi.clientReference('R',undefined,signal)).reference,'R49')
+  await driveWorkspaceApi.clientReference('R','R-007',signal)
+  assert.equal(calls[0][0],'/drive-workspace-v2/client-reference')
+  assert.deepEqual(calls[0][1].params,{case_prefix:'R'})
+  assert.deepEqual(calls[1][1].params,{case_prefix:'R',client_reference:'R-007'})
+  assert.equal(calls[1][1].signal,signal)
+})
+
+test('only a confirmed pre-write code collision unlocks the create form; uncertain failures preserve the request',async()=>{
+  for (const failure of [
+    {response:{status:409,data:{code:'drive_reference_unavailable'}}},
+    {response:{status:409,data:{code:'other'}}},
+    {response:{status:503,data:{}}},
+  ]) {
+    const draft={client_name:'QA CLIENT',client_name_kana:'テスト',client_address:'大阪府（架空）',case_prefix:'R',client_reference:'R60'}
+    const values=['old-key','','','',undefined,false,'',false,draft,{},true]
+    const updates=[]
+    let index=0
+    const react={...React,useState:()=>{const current=index++;return [values[current],value=>updates.push([current,value])]},useRef:()=>({current:null})}
+    const calls=[]
+    const Dialog=loadTypeScript(feature('DriveWorkspaceDialog.tsx'),new Map([
+      ['react',react],[resolve('src/components/ui'),{}],
+      [feature('api.ts'),{driveError:()=> 'Safe failure',driveWorkspaceApi:{mutate:async(...args)=>{calls.push(args);throw failure}}}],
+    ])).default
+    const tree=Dialog({dialog:{action:'create_client',item:{id:'root',name:'Root'}},onClose(){},onSaved(){throw Error('Unexpected success')},caseTypes:[{prefix:'R',name:'労災'}]})
+    tree.props.footer.props.children[1].props.onClick()
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(calls.length,1)
+    assert.equal(calls[0][2],'old-key')
+    assert.equal(calls[0][3].client_reference,'R60')
+    const collision=failure.response.data.code==='drive_reference_unavailable'
+    assert.equal(updates.some(([state,value])=>state===7 && value===false),collision)
+    assert.equal(updates.some(([state])=>state===0),collision)
+    assert.equal(updates.some(([state,value])=>state===7 && value===true),true)
+  }
+})
+
+test('customer edit submits the selected case type, and an uncertain retry keeps the exact original request', async () => {
+  const previousAnimationFrame = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = () => 0
+  try {
+  const item = {id:'customer',version:'4',can_update_client:true,case_category:{prefix:'Z',name:'在留申請',reference:'Z1'}}
+  const draft = {client_name:'QA CLIENT',client_name_kana:'ぐえん',client_address:'大阪府（架空）',case_prefix:'R'}
+  for (const attempt of [null,{key:'previous-key',fields:{...draft,case_prefix:'KT',expected_version:'3'}}]) {
+    const values = [item,false,0,'','',true,false,draft,{},attempt,false]
+    const calls = []
+    const react = {...React,useState:()=>[values.shift(),()=>{}],useRef:()=>({current:null}),useId:()=>'qa-id',useEffect:()=>{}}
+    const Details = loadTypeScript(feature('DriveCustomerDetails.tsx'),new Map([
+      ['react',react],
+      [resolve('src/components/ui'),{}],
+      [feature('driveCustomerDetails.css'),{}],
+      [feature('api.ts'),{safeDriveUrl:()=>null,driveError:error=>{throw error},driveWorkspaceApi:{mutate:async (...args)=>{calls.push(args);return {item}}}}],
+    ])).default
+    const tree = Details({item,caseTypes:[{prefix:'Z',name:'在留申請'},{prefix:'R',name:'労災'},{prefix:'KT',name:'交通事故'}],onSaved(){},onClose(){},onDescribe(){}})
+    const findForm = node => {
+      if (!node || typeof node !== 'object') return null
+      if (node.props?.id === 'drive-customer-edit') return node
+      return React.Children.toArray(node.props?.children).map(findForm).find(Boolean)
+    }
+    findForm(tree).props.onSubmit({preventDefault(){}})
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(calls.length,1)
+    assert.equal(calls[0][0],'update_client')
+    assert.equal(calls[0][1],'customer')
+    assert.equal(calls[0][3].case_prefix,attempt ? 'KT' : 'R')
+    assert.equal(calls[0][3].expected_version,attempt ? '3' : '4')
+    if (attempt) {assert.equal(calls[0][2],attempt.key);assert.deepEqual(calls[0][3],attempt.fields)}
+    else assert.equal(calls[0][3].client_name_kana,'グエン')
+  }
+  } finally {
+    if (previousAnimationFrame) globalThis.requestAnimationFrame = previousAnimationFrame
+    else delete globalThis.requestAnimationFrame
+  }
 })
 
 test('customer details drawer displays separate client fields, dates, and edit capability without inventing absent data',()=>{
@@ -105,8 +192,9 @@ test('customer details drawer displays separate client fields, dates, and edit c
   const item={id:'folder',name:'テスト（大阪・労災）・R45',case_category:{prefix:'R',name:'労災',reference:'R45'},customer_info:{client_name:'QA CLIENT',client_name_kana:'テスト',client_region:'大阪',client_address:'大阪府（架空）',memo:'保存メモ'},createdTime:'2026-12-01T00:00:00Z',can_update_client:true}
   const render=item=>renderToStaticMarkup(React.createElement(Details,{item,caseTypes:[],onClose(){},onSaved(){},onDescribe(){}}))
   const html=render(item)
-  for(const text of ['role="dialog"','aria-modal="true"','氏名','QA CLIENT','フリガナ','住所','大阪府（架空）','作成日時','09:00:00','保存メモ','編集']) assert.ok(html.includes(text),text)
+  for(const text of ['role="dialog"','aria-modal="true"','氏名','QA CLIENT','フリガナ','住所','大阪府（架空）','作成日時','09:00:00','保存メモ','基本情報を編集','編集']) assert.ok(html.includes(text),text)
   const readonly=render({...item,customer_info:null,can_update_client:false})
+  assert.doesNotMatch(readonly,/>基本情報を編集</)
   assert.doesNotMatch(readonly,/>編集</)
   assert.match(readonly,/未登録/)
 })
@@ -131,6 +219,7 @@ test('customer folder convention places kana first, region/type in parentheses a
   const {driveClientFolderPreview,driveClientRegion,driveClientErrors}=loadTypeScript(feature('clientFields.ts'))
   const draft={client_name:'TRAN CHI CUONG',client_name_kana:'ちゃん  ちー くおん',client_address:'大阪府大阪市北区1-2-3',case_prefix:'R'}
   assert.equal(driveClientFolderPreview(draft,[{prefix:'R',name:'労災'}]),'チャン チー クオン（大阪・労災）・RXXX')
+  assert.equal(driveClientFolderPreview({...draft,client_reference:'R49'},[{prefix:'R',name:'労災'}]),'チャン チー クオン（大阪・労災）・R49')
   for(const [address,region] of [['東京都新宿区','東京'],['京都府京都市','京都'],['神奈川県横浜市','神奈川'],['北海道札幌市','北海道']]) assert.equal(driveClientRegion({...draft,client_address:address}),region)
   assert.ok(driveClientErrors({...draft,client_address:'Hanoi'},[{prefix:'R',name:'労災'}]).client_region)
   assert.deepEqual(driveClientErrors({...draft,client_address:'Hanoi',client_region:'ベトナム'},[{prefix:'R',name:'労災'}]),{})

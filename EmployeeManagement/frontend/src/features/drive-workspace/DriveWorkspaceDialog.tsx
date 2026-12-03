@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+import { FolderPlus, Pencil, RefreshCw, RotateCcw, Trash2, Upload, UserPlus } from 'lucide-react'
 import { Button, ModalShell } from '../../components/ui'
 import { driveError, driveWorkspaceApi, type DriveAction, type DriveItem, type DriveCaseType, type DriveClientDraft } from './api'
 import DriveWorkspaceClientFields from './DriveWorkspaceClientFields'
+import DriveClientReferenceInput from './DriveClientReferenceInput'
 import { driveClientErrors, emptyDriveClient, normalizeKana } from './clientFields'
 
 export type WorkspaceDialog = { action: DriveAction; item: DriveItem; text?: string }
@@ -17,6 +19,18 @@ const labels: Record<DriveAction, string> = {
   restore: '復元',
 }
 
+const dialogIcons: Record<DriveAction, ReactNode> = {
+  create_client: <UserPlus size={17} aria-hidden="true" />,
+  update_client: <Pencil size={16} aria-hidden="true" />,
+  create_folder: <FolderPlus size={17} aria-hidden="true" />,
+  upload: <Upload size={17} aria-hidden="true" />,
+  rename: <Pencil size={16} aria-hidden="true" />,
+  describe: <Pencil size={16} aria-hidden="true" />,
+  replace: <RefreshCw size={16} aria-hidden="true" />,
+  trash: <Trash2 size={16} aria-hidden="true" />,
+  restore: <RotateCcw size={16} aria-hidden="true" />,
+}
+
 export default function DriveWorkspaceDialog({
   dialog,
   onClose,
@@ -29,9 +43,16 @@ export default function DriveWorkspaceDialog({
   caseTypes?: DriveCaseType[]
 }) {
   const { action, item } = dialog
-  const [key] = useState(() => crypto.randomUUID())
+  const isCustomerFolder = Boolean(item.is_folder && item.case_category)
+  const initialDescription =
+    action === 'create_client'
+      ? ''
+      : item.customer_info
+        ? item.customer_info.memo
+        : (item.description ?? '')
+  const [key, setKey] = useState(() => crypto.randomUUID())
   const [name, setName] = useState(action === 'rename' ? item.name : '')
-  const [description, setDescription] = useState(item.description ?? '')
+  const [description, setDescription] = useState(initialDescription)
   const [text, setText] = useState(dialog.text ?? '')
   const [file, setFile] = useState<File>()
   const [saving, setSaving] = useState(false)
@@ -39,7 +60,10 @@ export default function DriveWorkspaceDialog({
   const [attempted, setAttempted] = useState(false)
   const [client, setClient] = useState<DriveClientDraft>(emptyDriveClient)
   const [clientErrors, setClientErrors] = useState<Partial<Record<keyof DriveClientDraft, string>>>({})
+  const [referenceReady, setReferenceReady] = useState(false)
   const fieldsRef = useRef<HTMLDivElement>(null)
+  const modalCloseRef = useRef<(() => void) | null>(null)
+  const animatedClose = () => (modalCloseRef.current ? modalCloseRef.current() : onClose())
   const textMode = action === 'replace' && dialog.text !== undefined
   const naming = ['create_folder', 'rename'].includes(action)
   const fileMode = action === 'upload' || (action === 'replace' && !textMode)
@@ -48,6 +72,7 @@ export default function DriveWorkspaceDialog({
   async function save() {
     if (saving) return
     if (action === 'create_client') {
+      if (!referenceReady && !attempted) return
       const errors = driveClientErrors(client, caseTypes)
       setClientErrors(errors)
       if (Object.keys(errors).length) {
@@ -83,7 +108,15 @@ export default function DriveWorkspaceDialog({
         key,
         {
           ...(naming ? { name: name.trim() } : {}),
-          ...(action === 'create_client' ? {...client, client_name: client.client_name.trim(), client_name_kana: normalizeKana(client.client_name_kana), client_address: client.client_address.trim()} : {}),
+          ...(action === 'create_client'
+            ? {
+                ...client,
+                client_name: client.client_name.trim(),
+                client_name_kana: normalizeKana(client.client_name_kana),
+                client_address: client.client_address.trim(),
+                ...(description.trim() ? { description: description.trim() } : {}),
+              }
+            : {}),
           ...(action === 'describe' ? { description } : {}),
           ...(!['create_client', 'create_folder', 'upload'].includes(action)
             ? { expected_version: item.version }
@@ -94,6 +127,14 @@ export default function DriveWorkspaceDialog({
       onSaved(action === 'trash' ? 'Google Driveのゴミ箱へ移動しました。' : action === 'restore' ? '元のフォルダーに復元しました。' : 'Google Driveで操作が完了しました。', result.item)
     } catch (err) {
       setError(driveError(err))
+      const failure = err as {response?:{status?:number;data?:{code?:string}}}
+      if (action === 'create_client' && failure.response?.status === 409 && failure.response.data?.code === 'drive_reference_unavailable') {
+        // This code is returned only before an intent/Drive write. Other uncertain failures stay frozen.
+        setAttempted(false)
+        setReferenceReady(false)
+        setKey(crypto.randomUUID())
+        setClientErrors({client_reference:'この顧客コードは使用済みです。別の番号を入力してください。'})
+      }
     } finally {
       setSaving(false)
     }
@@ -103,18 +144,21 @@ export default function DriveWorkspaceDialog({
     <ModalShell
       isOpen
       onClose={onClose}
+      closeRef={modalCloseRef}
       dismissible={!saving}
       title={labels[action]}
       description={item.name}
+      icon={dialogIcons[action]}
       size={textMode || action === 'create_client' ? 'lg' : 'md'}
       footer={
         <>
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <Button variant="outline" onClick={animatedClose} disabled={saving}>
             閉じる
           </Button>
           <Button
             variant={action === 'trash' ? 'danger' : 'primary'}
             loading={saving}
+            disabled={action === 'create_client' && !referenceReady && !attempted}
             onClick={() => void save()}
           >
             {attempted && error ? '同じ操作の結果を確認・再試行' : labels[action]}
@@ -152,27 +196,61 @@ export default function DriveWorkspaceDialog({
         )}
 
         {action === 'create_client' && (
-          <DriveWorkspaceClientFields value={client} onChange={next => {
-            setClient(next)
-            if (Object.keys(clientErrors).length) {
-              const errors = driveClientErrors(next, caseTypes)
-              setClientErrors(errors)
-              if (!Object.keys(errors).length) setError('')
-            }
-          }} types={caseTypes} disabled={fieldsDisabled} errors={clientErrors} />
+          <>
+            <DriveWorkspaceClientFields value={client} onChange={next => {
+              setClient(next.case_prefix !== client.case_prefix ? {...next,client_reference:''} : next)
+              if (Object.keys(clientErrors).length) {
+                const errors = driveClientErrors(next, caseTypes)
+                setClientErrors(errors)
+                if (!Object.keys(errors).length) setError('')
+              }
+            }} types={caseTypes} disabled={fieldsDisabled} errors={clientErrors}
+              referenceControl={<DriveClientReferenceInput prefix={client.case_prefix} value={client.client_reference ?? ''}
+                disabled={fieldsDisabled} error={clientErrors.client_reference} onReady={setReferenceReady}
+                onChange={value => {
+                  setClient(current => ({...current,client_reference:value}))
+                  setClientErrors(current => {
+                    const next = {...current}
+                    delete next.client_reference
+                    return next
+                  })
+                }}/>} />
+            <label className="drive-v2-field">
+              <span className="drive-v2-field-label">案件メモ・対応状況（任意）</span>
+              <textarea
+                value={description}
+                onChange={event => setDescription(event.target.value)}
+                maxLength={2000}
+                rows={3}
+                disabled={fieldsDisabled}
+                placeholder="例：在留期間更新（技人国）。必要書類回収中、来週オンライン申請予定…"
+              />
+              <small>この顧客の案件内容や現在の進捗メモを記入できます（後からいつでも更新可能です）。</small>
+            </label>
+          </>
         )}
 
         {action === 'describe' && (
           <label className="drive-v2-field">
-            <span className="drive-v2-field-label">Drive上の説明</span>
+            <span className="drive-v2-field-label">
+              {isCustomerFolder ? '案件メモ・対応状況（Drive上の説明）' : 'Drive上の説明'}
+            </span>
             <textarea
+              autoFocus
               value={description}
               onChange={event => setDescription(event.target.value)}
               maxLength={2000}
               rows={5}
               disabled={fieldsDisabled}
-              placeholder="フォルダーやファイルに関する補足メモを入力…"
+              placeholder={
+                isCustomerFolder
+                  ? '例：現在の対応状況、必要書類の回収状況、次回予定などを記入…'
+                  : 'フォルダーやファイルに関する補足メモを入力…'
+              }
             />
+            {isCustomerFolder && (
+              <small>基本情報（氏名・住所など）は「詳細」とフォルダー内の「顧客基本情報.txt」で別管理されます。</small>
+            )}
           </label>
         )}
 

@@ -1615,8 +1615,7 @@
   scroll-snap-type: x proximity;
   -webkit-overflow-scrolling: touch;
   padding: 4px 2px 8px 2px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--tm-ws-border-soft) transparent;
+  scrollbar-width: none;
   cursor: grab;
 }
 
@@ -1624,21 +1623,12 @@
   cursor: grabbing;
 }
 
-.cm-ws-entities-rail::-webkit-scrollbar {
-  height: 4px;
-}
-
-.cm-ws-entities-rail::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.cm-ws-entities-rail::-webkit-scrollbar-thumb {
-  background: var(--tm-ws-border-soft);
-  border-radius: 4px;
-}
-
-.cm-ws-entities-rail::-webkit-scrollbar-thumb:hover {
-  background: var(--tm-ws-border);
+@supports not (scrollbar-width: none) {
+  .cm-ws-entities-rail::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 
 /* Subtle overflow edge hints */

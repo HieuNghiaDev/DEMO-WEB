@@ -927,7 +927,7 @@
 /* scroll wrapper */
 .cm-cc-scroll {
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 
 
@@ -995,7 +995,7 @@
     width: 100%;
     overflow-x: auto;
     padding-bottom: 3px;
-    scrollbar-width: thin;
+    scrollbar-width: none;
   }
 
   .cm-case-result-count {
@@ -2355,17 +2355,14 @@
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--ncf-dim) 45%, transparent) transparent;
+  scrollbar-width: none;
 }
-.cm-ncf-form::-webkit-scrollbar { width: 5px; }
-.cm-ncf-form::-webkit-scrollbar-track { background: transparent; }
-.cm-ncf-form::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--ncf-dim) 40%, transparent);
-  border-radius: 999px;
-}
-.cm-ncf-form::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--ncf-dim) 65%, transparent);
+@supports not (scrollbar-width: none) {
+  .cm-ncf-form::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 .cm-ncf-form fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 .cm-ncf-form fieldset:disabled { opacity: 0.68; pointer-events: none; }
@@ -4879,15 +4876,43 @@ label.cm-delegation-label {
 
 /* ── Hero header: compact ─────────────────────────────────────── */
 .cm-clv-hero {
+  position: relative;
   overflow: hidden;
   border: 1px solid var(--tm-border);
   border-radius: var(--tm-radius-panel);
   background: var(--tm-surface);
+  box-shadow: var(--tm-shadow-sm);
+}
+
+.cm-clv-hero::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg var(--in-oklab),
+    #312e81 0%,
+    #3730a3 36%,
+    #4f46e5 72%,
+    #6366f1 100%
+  );
+  pointer-events: none;
+  z-index: 2;
+}
+
+.dark .cm-clv-hero::before {
+  background: linear-gradient(
+    90deg var(--in-oklab),
+    #4338ca 0%,
+    #5b5bd6 48%,
+    #818cf8 100%
+  );
 }
 
 .cm-clv-hero .cm-header {
   min-height: 0;
-  padding: 16px 24px;
+  padding: 18px 24px 16px;
   border-bottom: none;
   background: var(--tm-surface);
 }
@@ -5675,13 +5700,37 @@ label.cm-delegation-label {
   white-space: nowrap;
 }
 
-/* Primary CTA button: stronger indigo */
+/* Primary CTA button: unified deep indigo & tactile elevation */
 .cm-clv-hero .cm-actions .dc-button.dc-primary {
-  background: #3730a3;
+  background: linear-gradient(180deg var(--in-oklab), #3d35b5 0%, #3730a3 52%, #2f2985 100%);
   border-color: #312e81;
+  box-shadow:
+    0 3px 10px -1px rgb(49 46 129 / 0.36),
+    0 1px 2px rgb(15 23 42 / 0.14),
+    inset 0 1px 0 rgb(255 255 255 / 0.24);
+  translate: 0 0;
+  scale: 1;
+  transition:
+    box-shadow 160ms ease-out,
+    filter 160ms ease-out,
+    translate 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .cm-clv-hero .cm-actions .dc-button.dc-primary:hover:not(:disabled) {
-  background: #312e81;
+  background: linear-gradient(180deg var(--in-oklab), #3730a3 0%, #312e81 100%);
+  box-shadow:
+    0 6px 16px -2px rgb(49 46 129 / 0.46),
+    0 2px 5px rgb(15 23 42 / 0.16),
+    inset 0 1px 0 rgb(255 255 255 / 0.3);
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 -1px;
+  }
+}
+.cm-clv-hero .cm-actions .dc-button.dc-primary:active:not(:disabled) {
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 0.5px;
+    scale: 0.97;
+  }
 }
 
 /* ── Mobile toolbar adjustments ─────────────────────────────── */

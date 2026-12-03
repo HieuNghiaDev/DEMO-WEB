@@ -31,6 +31,8 @@ export default function QuickHistoryForm({ copy, directory, onClose, onCreated }
   const [error, setError] = useState('')
   const inFlight = useRef(false)
   const submission = useRef({ signature: '', key: '' })
+  const modalCloseRef = useRef<(() => void) | null>(null)
+  const animatedClose = () => (modalCloseRef.current ? modalCloseRef.current() : onClose())
 
   const trimmedQuery = name.trim()
   const matches = useMemo(() => filterDriveCustomers(directory.clients, trimmedQuery), [directory.clients, trimmedQuery])
@@ -101,6 +103,7 @@ export default function QuickHistoryForm({ copy, directory, onClose, onCreated }
     <ModalShell
       isOpen
       onClose={onClose}
+      closeRef={modalCloseRef}
       title={copy.add}
       description={copy.description}
       icon={<History size={17} />}
@@ -266,7 +269,7 @@ export default function QuickHistoryForm({ copy, directory, onClose, onCreated }
         )}
 
         <div className="qh-form-footer">
-          <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
+          <Button type="button" variant="outline" disabled={saving} onClick={animatedClose}>
             {copy.cancel}
           </Button>
           <Button type="submit" variant="primary" loading={saving} icon={<Plus size={15} />}>

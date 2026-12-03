@@ -107,23 +107,15 @@
 }
 
 .themis-ai-chat-scroll {
-  scrollbar-color: rgb(148 163 184 / 0.68) transparent;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 
-.themis-ai-chat-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-
-.themis-ai-chat-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.themis-ai-chat-scroll::-webkit-scrollbar-thumb {
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: rgb(148 163 184 / 0.62);
-  background-clip: padding-box;
+@supports not (scrollbar-width: none) {
+  .themis-ai-chat-scroll::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 
 /* The approved light mode is the default. These overrides only layer the
@@ -162,18 +154,6 @@
 .dark .themis-ai-statusbar select:focus {
   border-color: #818cf8;
   box-shadow: 0 0 0 3px rgb(99 102 241 / 0.14);
-}
-
-.dark .themis-ai-chat-scroll {
-  scrollbar-color: rgb(148 163 184 / 0.38) transparent;
-}
-
-.dark .themis-ai-chat-scroll::-webkit-scrollbar-thumb {
-  background: rgb(148 163 184 / 0.38);
-}
-
-.dark .themis-ai-chat-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgb(148 163 184 / 0.55);
 }
 
 .dark .themis-ai-chat-scroll > p[role='status'] {

@@ -9,7 +9,7 @@ export type DriveItem = {
   can_update_client?: boolean
 }
 export type DriveCaseType = { prefix: string; name: string }
-export type DriveClientDraft = { client_name: string; client_name_kana: string; client_address: string; client_region?: string; case_prefix: string }
+export type DriveClientDraft = { client_name: string; client_name_kana: string; client_address: string; client_region?: string; case_prefix: string; client_reference?: string }
 export type DrivePage = {
   root_id: string; folder: DriveItem; breadcrumbs: { id: string; name: string }[]
   items: DriveItem[]; next_page_token: string | null; observed_at: string; can_write: boolean
@@ -20,6 +20,11 @@ export type DriveOperation = { id: number; actor_name: string; action: DriveActi
 export type DriveHistoryPage = { operations: DriveOperation[]; next_before_id: number | null }
 const base = '/drive-workspace-v2'
 export const driveWorkspaceApi = {
+  async clientReference(prefix: string, reference: string | undefined, signal: AbortSignal) {
+    return (await api.get<{reference:string;available:boolean;suggested_reference:string}>(`${base}/client-reference`, {
+      params: {case_prefix:prefix, ...(reference ? {client_reference:reference} : {})}, signal, timeout:60_000,
+    })).data
+  },
   async list(folder: string, q: string, trashed: boolean, signal: AbortSignal, page?: string, casePrefix = '') {
     return (await api.get<DrivePage>(base, { params: { folder_id: folder || undefined, q: q || undefined, trashed: trashed ? 1 : 0, page_token: page, ...(casePrefix ? {case_prefix: casePrefix} : {}) }, signal, timeout: 60_000 })).data
   },

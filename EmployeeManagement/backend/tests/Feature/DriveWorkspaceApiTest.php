@@ -166,20 +166,136 @@ class DriveWorkspaceApiTest extends B21TestCase
             ->assertJsonPath('item.case_category.reference', 'R45')
             ->assertJsonPath('item.customer_info.client_address', '京都府京都市（架空）')
             ->assertJsonPath('item.customer_info.memo', "大切なメモ\n第二行");
+        // Folder description now holds pure case memo only; basic info is stored in appProperties + 顧客基本情報.txt.
+        $this->assertSame("大切なメモ\n第二行", $this->files['client']['description']);
+        $this->assertSame('顧客基本情報.txt', $this->files['created_1']['name']);
+        $this->assertSame(['client'], $this->files['created_1']['parents']);
+        $this->assertStringContainsString('住所：京都府京都市（架空）', $this->bytes['created_1']);
         $this->assertSame(['demo_root'], $this->files['client']['parents']);
         $this->assertSame('nested', $this->files['original']['parents'][0]);
-        $this->assertCount(1, $this->writes);
+        $this->assertCount(2, $this->writes);
         $this->op('update_client', 'client', $fields, $key)->assertOk();
-        $this->assertCount(1, $this->writes);
+        $this->assertCount(2, $this->writes);
         $this->getJson('/api/drive-workspace-v2/history?item_id=client&action=update_client')->assertOk()
             ->assertJsonPath('operations.0.action', 'update_client')
             ->assertJsonPath('operations.0.before.description', "氏名：Old\nフリガナ：チャン\n地域：大阪\n住所：大阪府大阪市\n案件種別：労災\n顧客コード：R45\n大切なメモ\n第二行");
         $this->assertDatabaseCount('drive_workspace_reference_counters', 0);
     }
 
-    public function test_customer_edit_rejects_other_category_stale_version_scope_and_missing_capabilities(): void
+    public function test_customer_edit_can_change_case_type_with_safe_renumbering_and_info_file_sync(): void
     {
-        $this->op('update_client', 'client', [...$this->customer(), 'case_prefix' => 'KT'])->assertUnprocessable();
+        $this->files['client']['description'] = '初回面談完了。労災ではなく交通事故として進行中。';
+        $fields = [...$this->customer('KT'), 'client_name' => 'TRAN CHI CUONG', 'client_address' => '大阪府大阪市北区1-2-3', 'expected_version' => '1'];
+        $key = (string) Str::uuid();
+        $this->op('update_client', 'client', $fields, $key)->assertOk()
+            ->assertJsonPath('item.name', 'チャン チー クオン（大阪・交通事故）・KT1')
+            ->assertJsonPath('item.case_category.prefix', 'KT')
+            ->assertJsonPath('item.case_category.reference', 'KT1')
+            ->assertJsonPath('item.customer_info.client_name', 'TRAN CHI CUONG')
+            ->assertJsonPath('item.customer_info.memo', '初回面談完了。労災ではなく交通事故として進行中。');
+        $this->assertSame('初回面談完了。労災ではなく交通事故として進行中。', $this->files['client']['description']);
+        $this->assertStringContainsString('顧客コード：KT1', $this->bytes['created_1']);
+        $this->assertStringContainsString('案件種別：交通事故', $this->bytes['created_1']);
+        $this->assertSame('nested', $this->files['original']['parents'][0]);
+        $this->assertDatabaseHas('drive_workspace_reference_counters', ['root_id' => 'demo_root', 'prefix' => 'KT', 'last_number' => 1]);
+        // Retrying with the same request_key is idempotent and never allocates KT2.
+        $this->op('update_client', 'client', $fields, $key)->assertOk()->assertJsonPath('item.case_category.reference', 'KT1');
+        $this->assertDatabaseHas('drive_workspace_reference_counters', ['root_id' => 'demo_root', 'prefix' => 'KT', 'last_number' => 1]);
+    }
+
+    public function test_repeated_edits_of_app_created_customer_keep_single_number_reservation_and_one_info_file(): void
+    {
+        $this->op('create_client', 'demo_root', $this->customer('KT'))->assertOk();
+        foreach (['First correction', 'Second correction'] as $name) {
+            $this->op('update_client', 'created_1', [...$this->customer('KT'), 'client_name' => $name])->assertOk()
+                ->assertJsonPath('item.case_category.reference', 'KT1')
+                ->assertJsonPath('item.customer_info.client_name', $name);
+        }
+        $this->assertSame(1, DriveWorkspaceOperation::whereNotNull('client_reference')->count());
+        $this->assertSame(2, $this->created); // One customer folder and its one managed info file.
+        $this->assertStringContainsString('氏名：Second correction', $this->bytes['created_2']);
+        $this->assertDatabaseHas('drive_workspace_reference_counters', ['prefix' => 'KT', 'last_number' => 1]);
+    }
+
+    public function test_same_category_edit_reconciles_lost_folder_response_and_finishes_info_file(): void
+    {
+        $this->losePatchResponse = true;
+        $key = (string) Str::uuid();
+        $fields = [...$this->customer(), 'client_name_kana' => 'ちゃ− ちゃん ち‐ くおん', 'expected_version' => '1'];
+        $this->op('update_client', 'client', $fields, $key)->assertStatus(503);
+        $operation = DriveWorkspaceOperation::sole();
+        $this->assertSame('unknown', $operation->status);
+        $this->assertNull($operation->client_reference);
+        $this->assertSame('R45', $operation->client_details['client_reference']);
+        $this->assertSame('チャー チャン チー クオン', $operation->client_details['client_name_kana']);
+        $this->assertSame(0, $this->created);
+        $this->op('update_client', 'client', $fields, $key)->assertOk()
+            ->assertJsonPath('item.name', 'チャー チャン チー クオン（大阪・労災）・R45');
+        $this->assertSame(1, $this->created);
+        $this->assertStringContainsString('氏名：QA TRAN CHI CUONG', $this->bytes['created_1']);
+        $this->assertStringContainsString('顧客コード：R45', $this->bytes['created_1']);
+        $this->assertSame('completed', $operation->fresh()->status);
+        $this->op('update_client', 'client', $fields, $key)->assertOk();
+        $this->assertCount(2, $this->writes); // One folder PATCH, one info-file POST.
+    }
+
+    public function test_changed_category_edit_reconciles_lost_info_response_without_duplicate_file_or_number(): void
+    {
+        $this->loseCreateResponse = true; // The folder PATCH succeeds; only the info-file POST response is lost.
+        $key = (string) Str::uuid();
+        $fields = [...$this->customer('KT'), 'expected_version' => '1'];
+        $this->op('update_client', 'client', $fields, $key)->assertStatus(503);
+        $this->assertSame(1, $this->created);
+        $this->op('update_client', 'client', $fields, $key)->assertOk()->assertJsonPath('item.case_category.reference', 'KT1');
+        $this->assertSame(1, $this->created);
+        $this->assertStringContainsString('案件種別：交通事故', $this->bytes['created_1']);
+        $this->assertDatabaseHas('drive_workspace_reference_counters', ['prefix' => 'KT', 'last_number' => 1]);
+        $this->assertSame(['PATCH', 'POST', 'PATCH'], array_column($this->writes, 0));
+        $this->assertSame(['client'], $this->files['created_1']['parents']);
+    }
+
+    public function test_info_file_search_follows_pages_and_does_not_duplicate_renamed_managed_file(): void
+    {
+        $this->files['info'] = [...$this->file('info', '基本情報を保存したファイル.txt', 'client'),
+            'mimeType' => 'text/plain', 'appProperties' => ['themis_v2_client_info' => '1']];
+        $this->folderPages['client'] = [
+            '' => ['files' => [$this->files['nested']], 'nextPageToken' => 'info-page'],
+            'info-page' => ['files' => [$this->files['info']]],
+        ];
+        $this->op('update_client', 'client', $this->customer())->assertOk();
+        $this->assertSame(0, $this->created);
+        $this->assertSame('顧客基本情報.txt', $this->files['info']['name']);
+        $this->assertStringContainsString('顧客コード：R45', $this->bytes['info']);
+    }
+
+    public function test_unmanaged_same_name_info_file_is_preserved_and_never_reported_as_completed(): void
+    {
+        $this->files['info'] = [...$this->file('info', '顧客基本情報.txt', 'client'), 'mimeType' => 'text/plain'];
+        $this->bytes['info'] = 'User-owned original content';
+        $key = (string) Str::uuid();
+        $fields = [...$this->customer(), 'expected_version' => '1'];
+        $this->op('update_client', 'client', $fields, $key)->assertConflict();
+        $this->op('update_client', 'client', $fields, $key)->assertConflict();
+        $this->assertSame('User-owned original content', $this->bytes['info']);
+        $this->assertCount(1, $this->writes); // No duplicate folder PATCH or binary overwrite.
+        $this->assertSame('unknown', DriveWorkspaceOperation::sole()->status);
+    }
+
+    public function test_legacy_incomplete_customer_edit_cannot_report_success_without_info_file_intent(): void
+    {
+        $this->losePatchResponse = true;
+        $key = (string) Str::uuid();
+        $fields = [...$this->customer(), 'expected_version' => '1'];
+        $this->op('update_client', 'client', $fields, $key)->assertStatus(503);
+        DriveWorkspaceOperation::sole()->update(['client_details' => null, 'client_reference' => null]);
+        $this->op('update_client', 'client', $fields, $key)->assertConflict();
+        $this->assertSame('unknown', DriveWorkspaceOperation::sole()->status);
+        $this->assertSame(0, $this->created);
+    }
+
+    public function test_customer_edit_rejects_invalid_category_stale_version_scope_and_missing_capabilities(): void
+    {
+        $this->op('update_client', 'client', [...$this->customer(), 'case_prefix' => 'XX'])->assertUnprocessable();
         $this->op('update_client', 'client', [...$this->customer(), 'client_reference' => 'R999'])->assertUnprocessable();
         $this->op('update_client', 'client', [...$this->customer(), 'expected_version' => '0'])->assertConflict();
         foreach (['nested', 'empty', 'original'] as $id) $this->op('update_client', $id, $this->customer())->assertUnprocessable();
@@ -308,19 +424,26 @@ class DriveWorkspaceApiTest extends B21TestCase
     public function test_staff_creates_numbered_customer_once_and_preserves_existing_drive_folder(): void
     {
         $key = (string) Str::uuid();
-        $result = $this->op('create_client', 'demo_root', $this->customer(), $key)->assertOk()
-            ->assertJsonPath('item.case_category.prefix', 'R')->assertJsonPath('item.case_category.reference', 'R46');
+        $payload = [...$this->customer(), 'description' => '初回面談完了。診断書の原本を回収中。'];
+        $result = $this->op('create_client', 'demo_root', $payload, $key)->assertOk()
+            ->assertJsonPath('item.case_category.prefix', 'R')->assertJsonPath('item.case_category.reference', 'R46')
+            ->assertJsonPath('item.customer_info.client_address', '大阪府大阪市（架空）')
+            ->assertJsonPath('item.customer_info.memo', '初回面談完了。診断書の原本を回収中。');
         $this->assertSame('チャン チー クオン（大阪・労災）・R46', $result->json('item.name'));
-        $this->assertStringContainsString('住所：大阪府大阪市（架空）', $this->files['created_1']['description']);
-        $this->op('create_client', 'demo_root', $this->customer(), $key)->assertOk();
-        $this->assertSame(1, $this->created);
+        $this->assertSame('初回面談完了。診断書の原本を回収中。', $this->files['created_1']['description']);
+        $this->assertSame('顧客基本情報.txt', $this->files['created_2']['name']);
+        $this->assertSame(['created_1'], $this->files['created_2']['parents']);
+        $this->assertStringContainsString('住所：大阪府大阪市（架空）', $this->bytes['created_2']);
+        $this->assertStringContainsString('顧客コード：R46', $this->bytes['created_2']);
+        $this->op('create_client', 'demo_root', $payload, $key)->assertOk();
+        $this->assertSame(2, $this->created);
         $this->assertDatabaseCount('drive_workspace_operations', 1);
         $this->assertDatabaseHas('drive_workspace_operations', ['client_reference' => 'R46']);
         $this->assertSame('チャン チー クオン', DriveWorkspaceOperation::first()->client_details['client_name_kana']);
         $this->assertSame('ちゃー チャン チ− クオン・R45', $this->files['client']['name']);
         $this->assertDatabaseCount('clients', 0);
         $this->assertDatabaseCount('case_files', 0);
-        $this->op('create_client', 'demo_root', [...$this->customer(), 'client_name' => 'Changed'], $key)->assertConflict();
+        $this->op('create_client', 'demo_root', [...$payload, 'client_name' => 'Changed'], $key)->assertConflict();
         $this->op('create_client', 'client', $this->customer())->assertUnprocessable();
         $this->op('rename', 'created_1', ['name' => 'チャン チー クオン（京都・労災）・R46'])->assertOk()->assertJsonPath('item.case_category.prefix', 'R');
         foreach (['Changed folder title', 'チャン チー クオン（京都・労災）・R999', 'チャン チー クオン（京都・民事）・R46'] as $invalid) {
@@ -338,13 +461,16 @@ class DriveWorkspaceApiTest extends B21TestCase
         $this->assertDatabaseHas('drive_workspace_reference_counters', ['root_id' => 'demo_root', 'prefix' => 'R', 'last_number' => 121]);
     }
 
-    public function test_customer_naming_keeps_full_address_in_description_and_requires_region_when_not_inferred(): void
+    public function test_customer_naming_keeps_full_address_in_info_file_and_requires_region_when_not_inferred(): void
     {
         $this->op('create_client', 'demo_root', [...$this->customer(), 'client_address' => 'Hanoi 123'])->assertUnprocessable();
         $this->op('create_client', 'demo_root', [...$this->customer(), 'client_address' => 'Hanoi 123', 'client_region' => 'ベトナム'])
-            ->assertOk()->assertJsonPath('item.name', 'チャン チー クオン（ベトナム・労災）・R46');
-        $this->assertStringContainsString('住所：Hanoi 123', $this->files['created_1']['description']);
-        $this->assertStringContainsString('地域：ベトナム', $this->files['created_1']['description']);
+            ->assertOk()->assertJsonPath('item.name', 'チャン チー クオン（ベトナム・労災）・R46')
+            ->assertJsonPath('item.customer_info.client_address', 'Hanoi 123')
+            ->assertJsonPath('item.customer_info.client_region', 'ベトナム');
+        $this->assertSame('', $this->files['created_1']['description']);
+        $this->assertStringContainsString('住所：Hanoi 123', $this->bytes['created_2']);
+        $this->assertStringContainsString('地域：ベトナム', $this->bytes['created_2']);
         $naming = app(\App\Services\DriveWorkspaceClientFolders::class);
         foreach (['東京都新宿区' => '東京', '神奈川県横浜市' => '神奈川', '北海道札幌市' => '北海道'] as $address => $region) {
             $this->assertSame($region, $naming->addressRegion($address));
@@ -354,6 +480,16 @@ class DriveWorkspaceApiTest extends B21TestCase
         }
     }
 
+    public function test_describe_on_legacy_customer_preserves_basic_info_while_saving_pure_memo(): void
+    {
+        $this->files['client']['description'] = "顧客コード：R45\n氏名：TRAN CHI CUONG\nフリガナ：チャン チー クオン\n案件種別：労災\n住所：大阪府大阪市北区1-2-3";
+        $this->op('describe', 'client', ['description' => '労基署への申請書類を作成中'])->assertOk()
+            ->assertJsonPath('item.description', '労基署への申請書類を作成中')
+            ->assertJsonPath('item.customer_info.client_name', 'TRAN CHI CUONG')
+            ->assertJsonPath('item.customer_info.client_address', '大阪府大阪市北区1-2-3')
+            ->assertJsonPath('item.customer_info.memo', '労基署への申請書類を作成中');
+    }
+
     public function test_customer_lost_response_reuses_reservation_and_does_not_reuse_uncertain_number(): void
     {
         $this->loseCreateResponse = true;
@@ -361,18 +497,93 @@ class DriveWorkspaceApiTest extends B21TestCase
         $this->op('create_client', 'demo_root', $this->customer(), $key)->assertStatus(503);
         $this->op('create_client', 'demo_root', $this->customer(), $key)->assertOk()->assertJsonPath('item.case_category.reference', 'R46');
         $this->op('create_client', 'demo_root', $this->customer())->assertOk()->assertJsonPath('item.case_category.reference', 'R47');
-        $this->assertSame(2, $this->created);
+        $this->assertSame(4, $this->created); // 2 folders + 2 顧客基本情報.txt files
     }
 
     public function test_customer_required_fields_and_forged_number_are_rejected_before_writes(): void
     {
-        foreach ([[], ['client_name_kana' => 'latin'], ['case_prefix' => 'XX'], ['client_address' => ''], ['name' => 'R-999 forged'], ['client_reference' => 'R-999']] as $input) {
+        foreach ([[], ['client_name_kana' => 'latin'], ['case_prefix' => 'XX'], ['client_address' => ''], ['name' => 'R-999 forged'], ['client_reference' => 'KT-999']] as $input) {
             $payload = $input === [] ? [] : [...$this->customer(), ...$input];
             $this->op('create_client', 'demo_root', $payload)->assertUnprocessable();
         }
         $this->assertSame([], $this->writes);
         $this->assertDatabaseCount('drive_workspace_operations', 0);
         $this->assertDatabaseCount('drive_workspace_reference_counters', 0);
+    }
+
+    public function test_reference_preview_is_read_only_checks_all_pages_and_trash_and_reports_exact_number(): void
+    {
+        $this->nextRootPage = [$this->file('later', 'Later・R120', 'demo_root', true)];
+        $this->files['deleted'] = [...$this->file('deleted', 'Deleted・R81', 'demo_root', true), 'trashed' => true];
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R')->assertOk()
+            ->assertJsonPath('reference', 'R121')->assertJsonPath('available', true);
+        foreach (['R45', 'R-081', 'R120'] as $reference) {
+            $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R&client_reference='.$reference)->assertOk()
+                ->assertJsonPath('available', false)->assertJsonPath('suggested_reference', 'R121');
+        }
+        $this->assertSame([], $this->writes);
+        $this->assertDatabaseCount('drive_workspace_reference_counters', 0);
+        $this->assertDatabaseCount('drive_workspace_operations', 0);
+    }
+
+    public function test_manual_number_keeps_requested_code_checks_reservations_and_retries_without_duplicate(): void
+    {
+        $key = (string) Str::uuid();
+        $fields = [...$this->customer(), 'client_reference' => 'R-007'];
+        $this->op('create_client', 'demo_root', $fields, $key)->assertOk()->assertJsonPath('item.case_category.reference', 'R7');
+        $this->op('create_client', 'demo_root', $fields, $key)->assertOk();
+        $this->assertSame(2, $this->created);
+        unset($this->files['created_1']); // Removing/moving externally must not free its reservation.
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R&client_reference=R7')->assertOk()->assertJsonPath('available', false);
+        $before = count($this->writes);
+        $this->op('create_client', 'demo_root', [...$this->customer(), 'client_reference' => 'R7'])->assertConflict()
+            ->assertJsonPath('code', 'drive_reference_unavailable');
+        $this->assertCount($before, $this->writes);
+        $this->assertDatabaseCount('drive_workspace_operations', 1);
+        $this->assertDatabaseHas('drive_workspace_reference_counters', ['prefix' => 'R', 'last_number' => 7]);
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R')->assertOk()->assertJsonPath('reference', 'R46');
+    }
+
+    public function test_preview_does_not_promise_reservation_save_rechecks_duplicate_before_writes(): void
+    {
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R&client_reference=R46')->assertOk()->assertJsonPath('available', true);
+        $this->files['other'] = $this->file('other', 'Another customer・R46', 'demo_root', true);
+        $this->op('create_client', 'demo_root', [...$this->customer(), 'client_reference' => 'R46'])->assertConflict()
+            ->assertJsonPath('code', 'drive_reference_unavailable');
+        $this->assertSame([], $this->writes);
+        $this->assertDatabaseCount('drive_workspace_operations', 0);
+        $this->assertDatabaseCount('drive_workspace_reference_counters', 0);
+        $this->files['other']['trashed'] = true;
+        $this->op('create_client', 'demo_root', [...$this->customer(), 'client_reference' => 'R46'])->assertConflict();
+    }
+
+    public function test_manual_high_number_advances_counter_and_invalid_number_is_rejected(): void
+    {
+        foreach (['KT2','R0','R-0','R-1000000000','R-1evil'] as $reference) {
+            $this->op('create_client', 'demo_root', [...$this->customer(), 'client_reference' => $reference])->assertUnprocessable();
+            $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R&client_reference='.$reference)->assertUnprocessable();
+        }
+        $this->assertSame([], $this->writes);
+        $this->op('create_client', 'demo_root', [...$this->customer(), 'client_reference' => 'R200'])->assertOk()
+            ->assertJsonPath('item.case_category.reference', 'R200');
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R')->assertOk()->assertJsonPath('reference', 'R201');
+        $this->assertDatabaseHas('drive_workspace_reference_counters', ['prefix' => 'R', 'last_number' => 200]);
+    }
+
+    public function test_reference_preview_requires_module_access_active_type_and_enabled_feature(): void
+    {
+        config(['services.drive_workspace_v2.enabled' => false]);
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R')->assertStatus(503);
+        Http::assertNothingSent();
+        config(['services.drive_workspace_v2.enabled' => true]);
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=XX')->assertUnprocessable();
+        \App\Models\CaseType::where('reference_prefix', 'R')->update(['is_active' => false]);
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=R')->assertUnprocessable();
+        $count = Http::recorded()->count();
+        $this->actingAs($this->fixtureUser('no-reference-access', [], 'staff'));
+        $this->getJson('/api/drive-workspace-v2/client-reference?case_prefix=KT')->assertForbidden();
+        $this->assertSame($count, Http::recorded()->count());
+        $this->assertSame([], $this->writes);
     }
 
     public function test_case_type_filter_handles_legacy_tagged_and_unclassified_folders_without_writes(): void

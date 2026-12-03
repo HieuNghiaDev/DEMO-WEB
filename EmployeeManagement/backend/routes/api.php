@@ -166,6 +166,7 @@ Route::middleware([
     Route::prefix('drive-workspace-v2')->middleware('permission:case.view')->group(function (): void {
         Route::get('/', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'index']);
         Route::get('/history', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'history']);
+        Route::get('/client-reference', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'clientReference'])->middleware('throttle:60,1');
         Route::post('/operations', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'mutate'])->middleware('throttle:30,1');
         Route::get('/items/{id}', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'show']);
         Route::get('/items/{id}/download', [\App\Http\Controllers\Api\DriveWorkspaceController::class, 'download']);

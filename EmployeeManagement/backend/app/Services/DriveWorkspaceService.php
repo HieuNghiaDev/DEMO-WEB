@@ -59,6 +59,14 @@ final class DriveWorkspaceService
         return $this->present($file, $root);
     }
 
+    public function clientReference(User $actor, string $prefix, ?string $reference): array
+    {
+        $root = $this->root($actor);
+        [$folder] = $this->scoped($root, $root);
+        abort_unless($this->drive->canWrite() && ($folder['capabilities']['canAddChildren'] ?? false), 403);
+        return $this->customers->referencePreview($root, $prefix, $reference);
+    }
+
     /** Prove containment from provider metadata every time. Shortcuts never extend this boundary. */
     private function scoped(string $id, string $root, bool $allowTrashed = false): array
     {
@@ -91,7 +99,8 @@ final class DriveWorkspaceService
             if ($operation) {
                 abort_unless((int) $operation->user_id === (int) $actor->id && hash_equals($operation->input_hash, $hash), 409, 'この操作IDは別のリクエストで使用されています。');
                 if ($operation->status === 'completed') return $operation->result;
-                return $this->reconcile($operation, $root);
+                return Cache::lock('drive-v2:file:'.hash('sha256', $root.'|'.$id), 180)->block(5,
+                    fn () => $this->reconcile($operation, $root));
             }
             return Cache::lock('drive-v2:file:'.hash('sha256', $root.'|'.$id), 180)->block(5, function () use ($actor, $root, $key, $action, $id, $input, $upload, $hash) {
                 [$file, $chain] = $this->scoped($id, $root, $action === 'restore');
@@ -102,11 +111,15 @@ final class DriveWorkspaceService
                     if ($action === 'create_client') abort_unless($id === $root, 422, '顧客フォルダーはデモのルート直下に作成してください。');
                 } else {
                     abort_if($id === $root || $this->protected($file), 403, 'この項目は既存の案件処理により保護されています。');
+                    $updateClientDetails = null;
+                    $updateClientCategory = null;
+                    $changingClientCategory = false;
                     if ($action === 'update_client') {
                         abort_unless($file['mimeType'] === DriveWorkspaceGateway::FOLDER && ($file['parents'] ?? []) === [$root]
-                            && ($category = $this->customers->classification($file)), 422, '案件種別のある顧客フォルダーのみ編集できます。');
+                            && ($updateClientCategory = $this->customers->classification($file)), 422, '案件種別のある顧客フォルダーのみ編集できます。');
                         abort_unless($file['capabilities']['canRename'] ?? false, 403, 'フォルダー名を変更する権限がありません。');
-                        $customerMetadata = $this->customers->updatedMetadata($file, $input, $category);
+                        $updateClientDetails = $this->customers->details($input);
+                        $changingClientCategory = $updateClientDetails['case_prefix'] !== $updateClientCategory['prefix'];
                     }
                     if ($action === 'rename' && $file['mimeType'] === DriveWorkspaceGateway::FOLDER
                         && ($file['parents'] ?? []) === [$root] && ($category = $this->customers->classification($file))) {
@@ -137,9 +150,24 @@ final class DriveWorkspaceService
                         'ancestor_path' => array_map(fn ($item) => ['id' => $item['id'], 'name' => $item['name']], array_reverse($chain)),
                     ],
                 ];
+                // Every customer edit must retain the intended info-file contents for reconciliation,
+                // including edits that keep the same case type/reference.
+                if ($action === 'update_client' && ! $changingClientCategory) {
+                    // client_reference is a UNIQUE allocation reservation, not a repeated edit field.
+                    $attributes['client_details'] = [...$updateClientDetails, 'client_reference' => $updateClientCategory['reference']];
+                }
                 $operation = $action === 'create_client'
-                    ? $this->customers->reserve($attributes, $root, $this->customers->details($input))
-                    : DriveWorkspaceOperation::create($attributes);
+                    ? $this->customers->reserve($attributes, $root, $this->customers->details($input), $input['client_reference'] ?? null)
+                    : ($action === 'update_client' && $changingClientCategory && $updateClientDetails
+                        ? $this->customers->reserve($attributes, $root, $updateClientDetails)
+                        : DriveWorkspaceOperation::create($attributes));
+                $customerMetadata = null;
+                if ($action === 'update_client' && $updateClientDetails && $updateClientCategory) {
+                    $targetReference = $changingClientCategory
+                        ? (string) $operation->client_reference
+                        : $updateClientCategory['reference'];
+                    $customerMetadata = $this->customers->updatedMetadata($file, $updateClientDetails, $targetReference);
+                }
                 try {
                     if ($creating) {
                         $name = $action === 'create_client' ? $this->customers->folderName($operation->client_details, $operation->client_reference) : $input['name'];
@@ -148,8 +176,27 @@ final class DriveWorkspaceService
                     } else {
                         $metadata = ['appProperties' => [...($file['appProperties'] ?? []), 'themis_v2_operation' => $operation->marker]];
                         if ($action === 'rename') $metadata['name'] = $input['name'];
-                        if ($action === 'describe') $metadata['description'] = $input['description'];
-                        if ($action === 'update_client') $metadata += $customerMetadata;
+                        if ($action === 'describe') {
+                            // Preserve legacy basic info in appProperties before overwriting description with pure memo.
+                            if ($file['mimeType'] === DriveWorkspaceGateway::FOLDER
+                                && ($file['parents'] ?? []) === [$root]
+                                && ($category = $this->customers->classification($file))
+                                && ! $this->customers->hasStructuredAppProperties($file)) {
+                                $legacyInfo = $this->customers->customerInfo($file);
+                                $metadata['appProperties'] = [
+                                    ...$metadata['appProperties'],
+                                    'themis_v2_case_prefix' => $category['prefix'],
+                                    'themis_v2_reference' => $category['reference'],
+                                    ...$this->customers->clientAppProperties($legacyInfo),
+                                ];
+                            }
+                            $metadata['description'] = $input['description'];
+                        }
+                        if ($action === 'update_client') {
+                            $metadata['name'] = $customerMetadata['name'];
+                            $metadata['description'] = $customerMetadata['description'];
+                            $metadata['appProperties'] = [...$metadata['appProperties'], ...$customerMetadata['appProperties']];
+                        }
                         if ($action === 'trash' || $action === 'restore') $metadata['trashed'] = $action === 'trash';
                         if ($action === 'replace') $metadata['mimeType'] = $file['mimeType'];
                         $changed = $this->drive->update($file, $metadata, $upload);
@@ -157,6 +204,11 @@ final class DriveWorkspaceService
                     abort_unless(is_string($changed['id'] ?? null), 503, '保存結果を確認できません。');
                     [$confirmed] = $this->scoped($changed['id'], $root, $action === 'trash');
                     abort_unless(($confirmed['appProperties']['themis_v2_operation'] ?? null) === $operation->marker, 503, 'Drive上の操作結果を確認できません。');
+                    if ($action === 'create_client') {
+                        $this->syncClientInfoFile($confirmed['id'], $operation->client_details, $operation->client_reference, $operation->marker);
+                    } elseif ($action === 'update_client' && isset($customerMetadata['_details'], $customerMetadata['_reference'])) {
+                        $this->syncClientInfoFile($confirmed['id'], $customerMetadata['_details'], $customerMetadata['_reference'], $operation->marker);
+                    }
                     return $this->complete($operation, $confirmed, $root);
                 } catch (Throwable $error) {
                     // A provider timeout may follow a successful write. Never blindly repeat a write.
@@ -175,11 +227,64 @@ final class DriveWorkspaceService
             $result = $this->drive->children($operation->target_id, marker: $operation->marker);
             abort_unless(count($result['files']) === 1 && empty($result['nextPageToken']), 409, '前回の操作結果を確認できません。新しい操作を行う前にDriveで確認してください。');
             $file = $result['files'][0];
+            if ($operation->action === 'create_client' && is_array($operation->client_details) && $operation->client_reference) {
+                $this->syncClientInfoFile($file['id'], $operation->client_details, $operation->client_reference, $operation->marker);
+            }
         } else {
             [$file] = $this->scoped($operation->target_id, $root, true);
             abort_unless(($file['appProperties']['themis_v2_operation'] ?? null) === $operation->marker, 409, '前回の操作結果を確認できません。新しい操作を行う前にDriveで確認してください。');
+            if ($operation->action === 'update_client') {
+                $reference = $operation->client_reference ?? ($operation->client_details['client_reference'] ?? null);
+                abort_unless(is_array($operation->client_details) && $reference, 409,
+                    '前回の顧客情報更新の内容を確認できません。Driveの基本情報ファイルを確認してください。');
+                $this->syncClientInfoFile($file['id'], $operation->client_details, $reference, $operation->marker);
+            }
         }
         return $this->complete($operation, $file, $root);
+    }
+
+    /** Create or update the dedicated 顧客基本情報.txt file inside a customer folder. */
+    private function syncClientInfoFile(string $folderId, array $details, string $reference, string $marker): void
+    {
+        $existing = $this->findClientInfoFile($folderId);
+        $content = $this->customers->infoFileContent($details, $reference);
+        $props = [
+            'themis_v2_client_info' => '1',
+            'themis_v2_reference' => $this->customers->referenceLabel($reference),
+            'themis_v2_operation' => $marker,
+        ];
+        if ($existing) {
+            $fresh = $this->drive->metadata($existing['id']);
+            abort_unless(($fresh['parents'] ?? []) === [$folderId] && ! ($fresh['trashed'] ?? false)
+                && ($fresh['appProperties']['themis_v2_client_info'] ?? null) === '1', 409,
+                '顧客基本情報ファイルの保存先または識別情報が変更されています。Driveで確認してください。');
+            $this->drive->upsertTextFile($folderId, DriveWorkspaceClientFolders::INFO_FILE_NAME, $content, [...($fresh['appProperties'] ?? []), ...$props], $fresh);
+            return;
+        }
+        $this->drive->upsertTextFile($folderId, DriveWorkspaceClientFolders::INFO_FILE_NAME, $content, $props);
+    }
+
+    private function findClientInfoFile(string $folderId): ?array
+    {
+        $page = null;
+        $seen = [];
+        $found = null;
+        do {
+            $result = $this->drive->children($folderId, $page);
+            foreach ($result['files'] as $child) {
+                if (($child['mimeType'] ?? '') === DriveWorkspaceGateway::FOLDER) continue;
+                $managed = ($child['appProperties']['themis_v2_client_info'] ?? null) === '1';
+                if (! $managed && ($child['name'] ?? '') !== DriveWorkspaceClientFolders::INFO_FILE_NAME) continue;
+                // Never overwrite a user's unrelated file merely because it has the same name.
+                abort_unless($managed && ($child['mimeType'] ?? '') === 'text/plain' && $found === null, 409,
+                    '顧客基本情報ファイルが重複しているか、アプリ管理外の同名ファイルがあります。Driveで確認してください。');
+                $found = $child;
+            }
+            $page = $result['nextPageToken'] ?? null;
+            abort_if($page && (isset($seen[$page]) || count($seen) >= 500), 503, '顧客基本情報ファイルの一覧を確認できません。');
+            if ($page) $seen[$page] = true;
+        } while ($page);
+        return $found;
     }
 
     private function complete(DriveWorkspaceOperation $operation, array $file, string $root): array
@@ -295,7 +400,7 @@ final class DriveWorkspaceService
     private function protected(array $file): bool
     {
         foreach (array_keys($file['appProperties'] ?? []) as $key) {
-            if (str_starts_with($key, 'themis_') && ! in_array($key, ['themis_v2_operation', 'themis_v2_case_prefix', 'themis_v2_reference'], true)) return true;
+            if (str_starts_with($key, 'themis_') && ! str_starts_with($key, 'themis_v2_')) return true;
         }
         // Also protect old submissions/master artifacts that predate appProperties tagging.
         $this->warmProtection([$file['id']]);

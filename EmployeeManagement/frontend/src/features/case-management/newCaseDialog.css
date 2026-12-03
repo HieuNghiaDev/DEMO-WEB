@@ -160,8 +160,15 @@
   padding: 0;
   overflow-y: auto;
   background: var(--ncf-surface);
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--ncf-dim) 45%, transparent) transparent;
+  scrollbar-width: none;
+}
+
+@supports not (scrollbar-width: none) {
+  .dc-confirm .cm-ncf-form::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 
 .dc-confirm .cm-ncf-form fieldset.cm-ncf-fieldset {

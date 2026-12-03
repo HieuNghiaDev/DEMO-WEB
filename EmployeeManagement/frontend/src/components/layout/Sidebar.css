@@ -1,8 +1,238 @@
-#main-sidebar .themis-sidebar-active { background: var(--tm-primary); }
-body.themis-sidebar-open .workspace-tools-dock { visibility: hidden; }
-#main-sidebar .themis-sidebar-paused { padding: 2px 5px; border: 1px solid var(--tm-border); border-radius: 4px; background: var(--tm-surface-elevated); color: var(--tm-warning); font-size: 10px; line-height: 1.4; }
-#main-sidebar .themis-sidebar-workspace { padding: 0 5px 8px 0; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--tm-border-strong) transparent; }
-#main-sidebar .themis-sidebar-workspace::-webkit-scrollbar { width: 5px; }
-#main-sidebar .themis-sidebar-workspace::-webkit-scrollbar-track { background: transparent; }
-#main-sidebar .themis-sidebar-workspace::-webkit-scrollbar-thumb { background: var(--tm-border-strong); border-radius: 4px; }
-#main-sidebar .themis-sidebar-workspace::-webkit-scrollbar-button { display: none; }
+/* ── THEMIS Command Sidebar Navigation & Tactile Motion ─────────── */
+
+/* Clean, unified architectural sidebar surface matching cards & footer */
+#main-sidebar.themis-sidebar-shell {
+  background: var(--tm-sidebar);
+}
+
+#main-sidebar .themis-sidebar-logo {
+  translate: 0 0;
+  scale: 1;
+  transition:
+    box-shadow 180ms ease-out,
+    background-color 180ms ease-out,
+    scale 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  #main-sidebar .themis-sidebar-brand:hover .themis-sidebar-logo {
+    scale: 1.05;
+    box-shadow: 0 3px 10px -2px rgb(15 23 42 / 0.12);
+  }
+}
+
+/* Nav Item Base & Identity Transforms (prevents hover stacking-context shift) */
+#main-sidebar .themis-nav-item {
+  translate: 0 0;
+  scale: 1;
+  overflow: hidden;
+  border: 1px solid transparent;
+  transition:
+    background-color 160ms ease-out,
+    border-color 160ms ease-out,
+    color 160ms ease-out,
+    box-shadow 160ms ease-out,
+    scale 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Hover left accent rail on inactive items */
+#main-sidebar .themis-nav-item::before {
+  content: '';
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 4px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--tm-primary);
+  opacity: 0;
+  scale: 1 0.25;
+  transform-origin: center;
+  pointer-events: none;
+  z-index: 12;
+  transition:
+    opacity 160ms ease-out,
+    scale 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#main-sidebar .themis-nav-icon,
+#main-sidebar .themis-nav-label {
+  translate: 0 0;
+  scale: 1;
+  transition:
+    color 160ms ease-out,
+    translate 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  #main-sidebar .themis-nav-item:not(.is-active):hover {
+    background: var(--tm-surface-hover);
+    border-color: var(--tm-border-subtle);
+  }
+
+  .dark #main-sidebar .themis-nav-item:not(.is-active):hover {
+    background: color-mix(in oklab, var(--tm-primary) 16%, var(--tm-surface));
+    border-color: color-mix(in oklab, var(--tm-primary) 28%, transparent);
+  }
+
+  #main-sidebar .themis-nav-item:not(.is-active):hover::before {
+    opacity: 0.95;
+    scale: 1 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #main-sidebar .themis-nav-item:not(.is-active):hover .themis-nav-icon {
+      translate: 2px 0;
+      scale: 1.08;
+    }
+
+    #main-sidebar .themis-nav-item:not(.is-active):hover .themis-nav-label {
+      translate: 2px 0;
+    }
+  }
+}
+
+/* Tactile Press Feedback */
+@media (prefers-reduced-motion: no-preference) {
+  #main-sidebar .themis-nav-item:active {
+    scale: 0.98;
+    translate: 0 0.5px;
+  }
+}
+
+/* Dimensional Active Navigation Pill — Unified with #3730a3 / #312e81 Primary CTAs */
+#main-sidebar .themis-sidebar-active {
+  background: linear-gradient(
+    135deg var(--in-oklab),
+    #3d35b5 0%,
+    #3730a3 50%,
+    #2f2985 100%
+  );
+  border: 1px solid #312e81;
+  box-shadow:
+    0 4px 12px -2px rgb(49 46 129 / 0.38),
+    0 1px 3px rgb(15 23 42 / 0.16),
+    inset 0 1px 0 rgb(255 255 255 / 0.22);
+  scale: 0.96 0.94;
+  transition:
+    opacity 180ms ease-out,
+    scale 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease-out;
+}
+
+.dark #main-sidebar .themis-sidebar-active {
+  background: linear-gradient(
+    135deg var(--in-oklab),
+    color-mix(in oklab, var(--tm-primary) 90%, white) 0%,
+    var(--tm-primary) 50%,
+    var(--tm-primary-hover) 100%
+  );
+  border-color: color-mix(in oklab, var(--tm-primary-hover) 70%, white);
+  box-shadow:
+    0 4px 12px -2px color-mix(in oklab, var(--tm-primary) 44%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.2);
+}
+
+#main-sidebar .themis-sidebar-active.is-visible {
+  scale: 1 1;
+}
+
+/* Luminous left edge marker inside active pill */
+#main-sidebar .themis-sidebar-active::after {
+  content: '';
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 5px;
+  width: 3px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.88);
+  scale: 1 0.3;
+  opacity: 0;
+  transition:
+    opacity 180ms ease-out,
+    scale 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#main-sidebar .themis-sidebar-active.is-visible::after {
+  scale: 1 1;
+  opacity: 1;
+}
+
+#main-sidebar .themis-nav-item.is-active {
+  padding-inline-start: 17px;
+}
+
+/* Profile Card Tactile Polish */
+#main-sidebar .themis-sidebar-profile {
+  translate: 0 0;
+  transition:
+    border-color 160ms ease-out,
+    background-color 160ms ease-out,
+    box-shadow 160ms ease-out,
+    translate 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  #main-sidebar .themis-sidebar-profile:hover {
+    background: var(--tm-surface);
+    border-color: var(--tm-border-strong);
+    box-shadow: 0 3px 10px -3px rgb(15 23 42 / 0.1);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #main-sidebar .themis-sidebar-profile:hover {
+      translate: 0 -1px;
+    }
+  }
+}
+
+body.themis-sidebar-open .workspace-tools-dock {
+  visibility: hidden;
+}
+
+#main-sidebar .themis-sidebar-paused {
+  padding: 2px 6px;
+  border: 1px solid #f59e0b;
+  border-radius: 5px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.dark #main-sidebar .themis-sidebar-paused {
+  border-color: color-mix(in oklab, var(--tm-warning) 38%, var(--tm-border));
+  background: color-mix(in oklab, var(--tm-warning) 14%, var(--tm-surface));
+  color: var(--tm-warning);
+}
+
+#main-sidebar .themis-nav-item.is-active .themis-sidebar-paused {
+  border-color: rgb(255 255 255 / 0.35);
+  background: rgb(255 255 255 / 0.2);
+  color: #ffffff;
+}
+
+#main-sidebar .themis-sidebar-workspace {
+  padding: 0 0 6px 0;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+@supports not (scrollbar-width: none) {
+  #main-sidebar .themis-sidebar-workspace::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #main-sidebar .themis-sidebar-active,
+  #main-sidebar .themis-sidebar-active::after,
+  #main-sidebar .themis-nav-item::before {
+    scale: 1 1;
+    transition: opacity 120ms ease-out;
+  }
+}

@@ -1,9 +1,16 @@
 .sidebar-workspace-pill,
 .sidebar-utility-panel .theme-toggle {
-  background-color: #ffffff;
-  border: 1px solid #cbd5e1;
-  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.05);
-  transition: background-color 180ms ease-out, border-color 180ms ease-out, transform 130ms ease-out, box-shadow 180ms ease-out;
+  background-color: var(--tm-surface);
+  border: 1px solid var(--tm-border);
+  box-shadow: var(--tm-shadow-sm);
+  translate: 0 0;
+  scale: 1;
+  transition:
+    background-color 180ms ease-out,
+    border-color 180ms ease-out,
+    translate 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease-out;
 }
 
 .dark .sidebar-workspace-pill,
@@ -46,9 +53,9 @@
 @media (hover: hover) {
   .sidebar-workspace-pill:hover,
   .sidebar-utility-panel .theme-toggle:hover {
-    background-color: #f8fafc;
-    border-color: #6366f1;
-    box-shadow: 0 2px 6px 0 rgba(99, 102, 241, 0.12);
+    background-color: var(--tm-surface-hover);
+    border-color: var(--tm-border-strong);
+    box-shadow: 0 2px 6px -2px rgb(15 23 42 / 0.1);
   }
 
   .dark .sidebar-workspace-pill:hover,
@@ -56,6 +63,18 @@
     background-color: var(--bg-hover);
     border-color: var(--brand);
     box-shadow: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .sidebar-utility-panel .theme-toggle:hover {
+      translate: 0 -1px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-utility-panel .theme-toggle:active {
+    scale: 0.94;
   }
 }
 

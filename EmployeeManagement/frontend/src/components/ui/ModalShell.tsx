@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, type ReactNode } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { IconButton } from './IconButton'
@@ -22,6 +22,14 @@ export interface ModalShellProps {
   /** Keep an existing feature dialog's markup while reusing the global modal layer. */
   customContent?: boolean
   dismissible?: boolean
+  /** Optional ref populated with ModalShell's animated close trigger for footer/custom buttons. */
+  closeRef?: MutableRefObject<(() => void) | null>
+}
+
+const ModalCloseContext = createContext<(() => void) | null>(null)
+
+export function useModalClose(): (() => void) | null {
+  return useContext(ModalCloseContext)
 }
 
 const sizeClasses: Record<ModalSize, string> = {
@@ -47,21 +55,117 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   backdropClassName = '',
   customContent = false,
   dismissible = true,
+  closeRef,
 }) => {
   const layerRef = useRef<HTMLDivElement>(null)
-  const dismissRef = useRef({ onClose, dismissible })
+  const onCloseRef = useRef(onClose)
+  const closingRef = useRef(false)
+  const justDismissedRef = useRef(false)
+  const closeIntentRef = useRef<'dismiss' | 'prop'>('dismiss')
+  const [rendered, setRendered] = useState(isOpen)
+  const [isClosing, setIsClosing] = useState(false)
+
   useEffect(() => {
-    dismissRef.current = { onClose, dismissible }
-  }, [onClose, dismissible])
+    onCloseRef.current = onClose
+  }, [onClose])
+
+  const requestClose = useCallback(() => {
+    if (!dismissRef.current.dismissible || closingRef.current) return
+    closingRef.current = true
+    closeIntentRef.current = 'dismiss'
+    setIsClosing(true)
+  }, [])
+
+  const dismissRef = useRef({ onClose: requestClose, dismissible })
+  useEffect(() => {
+    dismissRef.current = { onClose: requestClose, dismissible }
+  }, [requestClose, dismissible])
+
+  useEffect(() => {
+    if (!closeRef) return
+    closeRef.current = requestClose
+    return () => {
+      if (closeRef.current === requestClose) closeRef.current = null
+    }
+  }, [closeRef, requestClose])
+
+  useEffect(() => {
+    if (isOpen) {
+      justDismissedRef.current = false
+      closingRef.current = false
+      setRendered(true)
+      setIsClosing(false)
+      return
+    }
+    if (!rendered) return
+    if (justDismissedRef.current) {
+      justDismissedRef.current = false
+      closingRef.current = false
+      setIsClosing(false)
+      setRendered(false)
+      return
+    }
+    closingRef.current = true
+    closeIntentRef.current = 'prop'
+    setIsClosing(true)
+  }, [isOpen, rendered])
+
+  useEffect(() => {
+    if (!isClosing) return
+    let cancelled = false
+    let fallbackTimer: number | undefined
+    let frameId: number | undefined
+
+    const finish = () => {
+      if (cancelled) return
+      closingRef.current = false
+      if (closeIntentRef.current === 'dismiss') {
+        justDismissedRef.current = true
+        onCloseRef.current()
+        setIsClosing(false)
+      } else {
+        setIsClosing(false)
+        setRendered(false)
+      }
+    }
+
+    frameId = window.requestAnimationFrame(() => {
+      if (cancelled) return
+      const layer = layerRef.current
+      const animations =
+        layer && typeof layer.getAnimations === 'function'
+          ? layer.getAnimations({ subtree: true })
+          : []
+      if (animations.length > 0) {
+        void Promise.race([
+          Promise.allSettled(animations.map(animation => animation.finished)),
+          new Promise<void>(resolve => {
+            fallbackTimer = window.setTimeout(resolve, 260)
+          }),
+        ]).then(finish)
+      } else {
+        fallbackTimer = window.setTimeout(finish, 180)
+      }
+    })
+
+    return () => {
+      cancelled = true
+      if (frameId !== undefined) window.cancelAnimationFrame(frameId)
+      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer)
+    }
+  }, [isClosing])
+
   const dismiss = () => { if (dismissRef.current.dismissible) dismissRef.current.onClose() }
   useModalEnvironment(isOpen, layerRef, dismissRef)
 
-  if (!isOpen) return null
+  if (!rendered) return null
 
   return createPortal(
+    <ModalCloseContext.Provider value={requestClose}>
     <div
       ref={layerRef}
-      className={`fixed inset-0 ${customContent ? '' : 'flex items-center justify-center overflow-y-auto p-4 sm:p-6'} ${overlayClassName}`}
+      data-closing={isClosing ? '' : undefined}
+      className={`tm-modal-layer ${customContent ? 'tm-modal-layer--custom' : 'flex items-center justify-center overflow-y-auto p-4 sm:p-6'} fixed inset-0 ${overlayClassName}`}
       style={{ zIndex: 'var(--tm-layer-modal)' }}
       role={customContent ? undefined : 'dialog'}
       aria-modal={customContent ? undefined : true}
@@ -72,7 +176,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       {customContent ? children : <>
       {/* Backdrop */}
       <div
-        className={`fixed inset-0 bg-black/65 backdrop-blur-[2px] transition-opacity duration-200 ${backdropClassName}`}
+        className={`tm-modal-backdrop fixed inset-0 bg-black/60 backdrop-blur-[2px] ${backdropClassName}`}
         onClick={dismiss}
         aria-hidden="true"
       />
@@ -80,8 +184,8 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       {/* Dialog card */}
       <div
         className={`
-          relative z-10 w-full rounded-xl bg-[var(--tm-surface)] border border-[var(--tm-border)]
-          shadow-xl transition-all duration-200 flex flex-col max-h-[90vh]
+          tm-modal-panel relative z-10 w-full rounded-xl bg-[var(--tm-surface)] border border-[var(--tm-border)]
+          shadow-xl flex flex-col max-h-[90vh]
           ${sizeClasses[size]}
           ${className}
         `.trim()}
@@ -129,7 +233,8 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         )}
       </div>
       </>}
-    </div>,
+    </div>
+    </ModalCloseContext.Provider>,
     document.body,
   )
 }

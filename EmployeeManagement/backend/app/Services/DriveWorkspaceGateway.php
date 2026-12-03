@@ -53,14 +53,41 @@ final class DriveWorkspaceGateway
     {
         $meta = ['name' => $name, 'parents' => [$parent], 'appProperties' => ['themis_v2_operation' => $marker]];
         if ($customerMetadata) {
-            $meta['description'] = $customerMetadata['description'];
-            $meta['appProperties'] += $customerMetadata['appProperties'];
+            $meta['description'] = $customerMetadata['description'] ?? '';
+            $meta['appProperties'] = [...$meta['appProperties'], ...($customerMetadata['appProperties'] ?? [])];
         }
         if (! $file) {
             $meta['mimeType'] = self::FOLDER;
             return $this->data($this->request(true)->post(self::BASE.'?supportsAllDrives=true&fields='.urlencode(self::FIELDS), $meta));
         }
         return $this->upload(null, $meta, $file);
+    }
+
+    public function upsertTextFile(string $parent, string $name, string $content, array $appProperties, ?array $existing = null): array
+    {
+        $id = $existing['id'] ?? null;
+        $headers = ! empty($existing['_etag']) ? ['If-Match' => $existing['_etag']] : [];
+        $metadata = [
+            'name' => $name,
+            'mimeType' => 'text/plain',
+            'appProperties' => $appProperties,
+        ];
+        if (! $id) {
+            $metadata['parents'] = [$parent];
+        }
+
+        $url = 'https://www.googleapis.com/upload/drive/v3/files'.($id ? '/'.$this->id($id) : '')
+            .'?uploadType=multipart&supportsAllDrives=true&fields='.urlencode(self::FIELDS);
+        $boundary = 'themis_v2_'.bin2hex(random_bytes(16));
+        $body = '--'.$boundary."\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            .json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
+            ."\r\n--".$boundary."\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n"
+            .$content
+            ."\r\n--".$boundary."--\r\n";
+
+        $request = $this->request(true)->withHeaders($headers)->withBody($body, 'multipart/related; boundary='.$boundary);
+
+        return $this->data($id ? $request->patch($url) : $request->post($url));
     }
 
     /** Customer picker needs names and IDs only, not capabilities, revisions or document metadata. */

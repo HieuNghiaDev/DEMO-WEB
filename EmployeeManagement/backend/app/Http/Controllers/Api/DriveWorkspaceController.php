@@ -56,6 +56,16 @@ final class DriveWorkspaceController extends Controller
         return response()->json(['item' => $this->workspace->detail($request->user(), $id)])->header('Cache-Control', 'private, no-store');
     }
 
+    public function clientReference(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'case_prefix' => ['required', Rule::in(CaseReferenceNumber::PREFIXES)],
+            'client_reference' => ['sometimes', 'required', 'string', 'max:24'],
+        ], self::VALIDATION_MESSAGES, self::VALIDATION_ATTRIBUTES);
+        return response()->json($this->workspace->clientReference($request->user(), $data['case_prefix'], $data['client_reference'] ?? null))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function mutate(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -68,7 +78,7 @@ final class DriveWorkspaceController extends Controller
             'client_address' => ['required_if:action,create_client,update_client', 'string', 'max:120', 'prohibited_unless:action,create_client,update_client'],
             'client_region' => ['nullable', 'string', 'max:40', 'prohibited_unless:action,create_client,update_client'],
             'case_prefix' => ['required_if:action,create_client,update_client', Rule::in(CaseReferenceNumber::PREFIXES), 'prohibited_unless:action,create_client,update_client'],
-            'client_reference' => ['prohibited'],
+            'client_reference' => ['sometimes', 'required', 'string', 'max:24', 'prohibited_unless:action,create_client'],
             'parents' => ['prohibited'], 'permissions' => ['prohibited'], 'root_id' => ['prohibited'], 'user_id' => ['prohibited'],
         ], self::VALIDATION_MESSAGES, self::VALIDATION_ATTRIBUTES);
         $action = $data['action'];
@@ -83,7 +93,7 @@ final class DriveWorkspaceController extends Controller
             $data['name'] = trim($data['name'] ?? '');
             abort_if($data['name'] === '' || preg_match('/[\p{C}]/u', $data['name']), 422, '有効な名前を入力してください。');
         }
-        $input = array_intersect_key($data, array_flip(['name', 'description', 'expected_version', 'client_name', 'client_name_kana', 'client_address', 'client_region', 'case_prefix']));
+        $input = array_intersect_key($data, array_flip(['name', 'description', 'expected_version', 'client_name', 'client_name_kana', 'client_address', 'client_region', 'case_prefix', 'client_reference']));
         if ($action === 'describe') $input['description'] = $input['description'] ?? '';
         return response()->json($this->workspace->mutate($request->user(), $data['request_key'], $action, $data['target_id'], $input, $file))
             ->header('Cache-Control', 'private, no-store');

@@ -7,36 +7,37 @@
    page-specific styling should consume them, not fork them. */
 :root {
   color-scheme: light;
+  --in-oklab: ;
 
-  /* Semantic color system. Light mode intentionally retains the approved palette. */
-  --bg-app: #f4f6f9;
+  /* Richer, higher-contrast light theme tokens for crisp operational legibility. */
+  --bg-app: #f6f7f9;
   --bg-sidebar: #ffffff;
   --bg-surface: #ffffff;
-  --bg-elevated: #f8fafc;
-  --bg-hover: #f1f5f9;
-  --bg-selected: rgba(91, 108, 255, 0.08);
+  --bg-elevated: #fafbfc;
+  --bg-hover: #f3f4f6;
+  --bg-selected: rgba(55, 48, 163, 0.08);
   --bg-control: #ffffff;
 
-  --border-muted: #f1f5f9;
-  --border-default: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --border-muted: #eceef2;
+  --border-default: #dce0e7;
+  --border-strong: #bfc6d2;
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
-  --text-dim: #94a3b8;
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #525d6d;
+  --text-dim: #6b7280;
 
-  --brand: #5b6cff;
-  --brand-hover: #4b5ceb;
-  --brand-soft: rgba(91, 108, 255, 0.08);
-  --success: #10b981;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --info: #2563eb;
-  --success-soft: rgb(16 185 129 / 0.1);
-  --warning-soft: rgb(245 158 11 / 0.1);
-  --danger-soft: rgb(239 68 68 / 0.1);
-  --info-soft: rgb(37 99 235 / 0.1);
+  --brand: #3730a3;
+  --brand-hover: #312e81;
+  --brand-soft: rgba(55, 48, 163, 0.12);
+  --success: #059669;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --info: #1d4ed8;
+  --success-soft: rgb(5 150 105 / 0.14);
+  --warning-soft: rgb(217 119 6 / 0.14);
+  --danger-soft: rgb(220 38 38 / 0.14);
+  --info-soft: rgb(29 78 216 / 0.14);
 
   /* Legacy THEMIS aliases keep existing components source-compatible. */
   --tm-bg: var(--bg-app);
@@ -61,16 +62,16 @@
   --tm-warning: var(--warning);
   --tm-danger: var(--danger);
   --tm-info: var(--info);
-  --tm-ai: #8b5cf6;
-  --tm-focus-ring: rgb(91 108 255 / 0.45);
+  --tm-ai: #7c3aed;
+  --tm-focus-ring: rgb(55 48 163 / 0.5);
   /* Application dialogs sit above drawers/previews (9998–10010), feedback (10020),
      and the floating assistant (70–90). Children order backdrop below the card. */
   --tm-layer-modal: 10030;
 
-  /* Elevation Shadows */
-  --tm-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --tm-shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.06), 0 2px 4px -1px rgba(0, 0, 0, 0.04);
-  --tm-shadow-lg: 0 12px 28px -4px rgba(0, 0, 0, 0.08);
+  /* Layered Elevation Shadows */
+  --tm-shadow-sm: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  --tm-shadow-md: 0 6px 16px -3px rgba(15, 23, 42, 0.1), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
+  --tm-shadow-lg: 0 14px 30px -4px rgba(15, 23, 42, 0.13), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
 
   /* Radius & Motion */
   --tm-radius-small: 0.375rem;
@@ -79,6 +80,12 @@
   --tm-radius-modal: 0.75rem;
   --tm-transition-fast: 140ms cubic-bezier(0.2, 0, 0, 1);
   --tm-transition-normal: 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
 }
 
 :root.dark {
@@ -192,10 +199,391 @@
     outline: 2px solid var(--tm-focus-ring);
     outline-offset: 2px;
   }
+
+  /* Hide clunky native scrollbars on internal UI panels, drawers, modals, chat, and tables
+     while preserving wheel, trackpad, touch, and keyboard scrollability. */
+  :where(body *):not(.dc-pdf-canvas-pages) {
+    scrollbar-width: none;
+  }
+
+  @supports not (scrollbar-width: none) {
+    :where(body *):not(.dc-pdf-canvas-pages)::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+  }
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* ── Global "+" Action Button Signature Polish & Motion ─────────── */
+/* 1. Universal Plus Icon Rotation & Tactile Press on all <button> controls */
+button svg.lucide-plus {
+  rotate: 0deg;
+  scale: 1;
+  flex-shrink: 0;
+  transition:
+    rotate 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  button:not(:disabled):hover svg.lucide-plus {
+    rotate: 90deg;
+    scale: 1.12;
+  }
+}
+
+/* 2. Primary / Filled "+" CTA Buttons across the entire application */
+:is(
+  .tm-btn--primary,
+  .dc-button.dc-primary,
+  .cm-ws-entities-add-btn,
+  .cm-incident-btn-save,
+  button[class*="bg-indigo-"],
+  button[class*="from-indigo-"]
+):has(svg.lucide-plus) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(
+    180deg var(--in-oklab),
+    color-mix(in oklab, var(--tm-primary) 93%, white) 0%,
+    var(--tm-primary) 52%,
+    var(--tm-primary-hover) 100%
+  ) !important;
+  border: 1px solid color-mix(in oklab, var(--tm-primary-hover) 80%, black) !important;
+  color: #ffffff !important;
+  box-shadow:
+    0 3px 10px -1px color-mix(in oklab, var(--tm-primary) 42%, transparent),
+    0 1px 2px rgb(15 23 42 / 0.16),
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    inset 0 -1px 0 rgb(0 0 0 / 0.14) !important;
+  translate: 0 0;
+  scale: 1;
+  transform: none;
+  transition:
+    box-shadow 180ms ease-out,
+    filter 160ms ease-out,
+    translate 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 140ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+:is(
+  .tm-btn--primary,
+  .dc-button.dc-primary,
+  .cm-ws-entities-add-btn,
+  .cm-incident-btn-save,
+  button[class*="bg-indigo-"],
+  button[class*="from-indigo-"]
+):has(svg.lucide-plus)::after {
+  content: '';
+  position: absolute;
+  inset-block: -20%;
+  inset-inline-start: 0;
+  width: 46%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(255 255 255 / 0.28) 50%,
+    transparent 100%
+  );
+  transform: skewX(-20deg);
+  translate: -180% 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  :is(
+    .tm-btn--primary,
+    .dc-button.dc-primary,
+    .cm-ws-entities-add-btn,
+    .cm-incident-btn-save,
+    button[class*="bg-indigo-"],
+  button[class*="from-indigo-"]
+  ):has(svg.lucide-plus):not(:disabled):hover {
+    filter: brightness(1.05);
+    transform: none;
+    box-shadow:
+      0 7px 18px -2px color-mix(in oklab, var(--tm-primary) 52%, transparent),
+      0 2px 6px rgb(15 23 42 / 0.18),
+      inset 0 1px 0 rgb(255 255 255 / 0.36),
+      inset 0 -1px 0 rgb(0 0 0 / 0.16) !important;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :is(
+      .tm-btn--primary,
+      .dc-button.dc-primary,
+      .cm-ws-entities-add-btn,
+      .cm-incident-btn-save,
+      button[class*="bg-indigo-"],
+  button[class*="from-indigo-"]
+    ):has(svg.lucide-plus):not(:disabled):hover {
+      translate: 0 -1.5px;
+    }
+
+    :is(
+      .tm-btn--primary,
+      .dc-button.dc-primary,
+      .cm-ws-entities-add-btn,
+      .cm-incident-btn-save,
+      button[class*="bg-indigo-"],
+  button[class*="from-indigo-"]
+    ):has(svg.lucide-plus):not(:disabled):hover::after {
+      translate: 280% 0;
+      transition: translate 540ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  }
+}
+
+:is(
+  .tm-btn--primary,
+  .dc-button.dc-primary,
+  .cm-ws-entities-add-btn,
+  .cm-incident-btn-save,
+  button[class*="bg-indigo-"],
+  button[class*="from-indigo-"]
+):has(svg.lucide-plus):not(:disabled):active {
+  filter: brightness(0.96);
+  transform: none;
+  box-shadow:
+    0 1px 3px color-mix(in oklab, var(--tm-primary) 32%, transparent),
+    inset 0 1px 2px rgb(0 0 0 / 0.2) !important;
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 0.5px;
+    scale: 0.97;
+  }
+}
+
+/* 3. Secondary / Outline Boxed "+" Buttons (sheen + border accent + lift) */
+:is(
+  .tm-btn--outline,
+  .tm-btn--secondary,
+  .dc-button:not(.dc-primary),
+  .cm-employment-add
+):has(svg.lucide-plus) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  translate: 0 0;
+  scale: 1;
+  transition:
+    background-color 160ms ease-out,
+    border-color 160ms ease-out,
+    color 160ms ease-out,
+    box-shadow 180ms ease-out,
+    translate 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is(
+  .tm-btn--outline,
+  .tm-btn--secondary,
+  .dc-button:not(.dc-primary),
+  .cm-employment-add
+):has(svg.lucide-plus)::after {
+  content: '';
+  position: absolute;
+  inset-block: -20%;
+  inset-inline-start: 0;
+  width: 46%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--tm-primary) 12%, transparent) 50%,
+    transparent 100%
+  );
+  transform: skewX(-20deg);
+  translate: -180% 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  :is(
+    .tm-btn--outline,
+    .tm-btn--secondary,
+    .dc-button:not(.dc-primary),
+    .cm-employment-add
+  ):has(svg.lucide-plus):not(:disabled):hover {
+    border-color: color-mix(in oklab, var(--tm-primary) 52%, var(--tm-border)) !important;
+    box-shadow: 0 4px 12px -3px color-mix(in oklab, var(--tm-primary) 22%, transparent);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :is(
+      .tm-btn--outline,
+      .tm-btn--secondary,
+      .dc-button:not(.dc-primary),
+      .cm-employment-add
+    ):has(svg.lucide-plus):not(:disabled):hover {
+      translate: 0 -1px;
+    }
+
+    :is(
+      .tm-btn--outline,
+      .tm-btn--secondary,
+      .dc-button:not(.dc-primary),
+      .cm-employment-add
+    ):has(svg.lucide-plus):not(:disabled):hover::after {
+      translate: 280% 0;
+      transition: translate 540ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  }
+}
+
+:is(
+  .tm-btn--outline,
+  .tm-btn--secondary,
+  .dc-button:not(.dc-primary),
+  .cm-employment-add
+):has(svg.lucide-plus):not(:disabled):active {
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 0.5px;
+    scale: 0.97;
+  }
+}
+
+/* Fallback for pre-:has() browsers via render-time .tm-has-plus class */
+@supports not selector(:has(*)) {
+  .tm-btn--primary.tm-has-plus {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    background: linear-gradient(
+      180deg var(--in-oklab),
+      color-mix(in oklab, var(--tm-primary) 93%, white) 0%,
+      var(--tm-primary) 52%,
+      var(--tm-primary-hover) 100%
+    ) !important;
+    border: 1px solid color-mix(in oklab, var(--tm-primary-hover) 80%, black) !important;
+    color: #ffffff !important;
+  }
+}
+
+/* ── Global Modal / Popup Entry Motion (ModalShell) ────────────── */
+.tm-modal-backdrop {
+  opacity: 1;
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@starting-style {
+  .tm-modal-backdrop {
+    opacity: 0;
+  }
+}
+
+.tm-modal-panel {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  transition:
+    opacity 200ms ease-out,
+    translate 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    scale 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    opacity 200ms ease-out,
+    translate 300ms cubic-bezier(0.16, 1, 0.3, 1),
+    scale 320ms linear(0, 0.48 16%, 1.025 48%, 0.996 76%, 1);
+}
+
+@starting-style {
+  .tm-modal-panel {
+    opacity: 0;
+    translate: 0 18px;
+    scale: 0.95;
+  }
+}
+
+/* Smooth entry for customContent modals using ModalShell */
+.tm-modal-layer--custom {
+  opacity: 1;
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@starting-style {
+  .tm-modal-layer--custom {
+    opacity: 0;
+  }
+}
+
+.tm-modal-layer--custom > [role="dialog"] {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  transition:
+    opacity 200ms ease-out,
+    translate 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    scale 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@starting-style {
+  .tm-modal-layer--custom > [role="dialog"] {
+    opacity: 0;
+    translate: 0 14px;
+    scale: 0.96;
+  }
+}
+
+/* Smooth exit transitions triggered via [data-closing] before unmount */
+.tm-modal-layer[data-closing] {
+  pointer-events: none;
+}
+
+.tm-modal-layer[data-closing] .tm-modal-backdrop {
+  opacity: 0;
+  transition: opacity 180ms ease-in;
+}
+
+.tm-modal-layer[data-closing] .tm-modal-panel {
+  opacity: 0;
+  translate: 0 14px;
+  scale: 0.95;
+  transition:
+    opacity 160ms ease-in,
+    translate 180ms cubic-bezier(0.4, 0, 1, 1),
+    scale 180ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.tm-modal-layer--custom[data-closing] {
+  opacity: 0;
+  transition: opacity 180ms ease-in;
+}
+
+.tm-modal-layer--custom[data-closing] > [role="dialog"] {
+  opacity: 0;
+  translate: 0 12px;
+  scale: 0.96;
+  transition:
+    opacity 160ms ease-in,
+    translate 180ms cubic-bezier(0.4, 0, 1, 1),
+    scale 180ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-modal-backdrop,
+  .tm-modal-panel,
+  .tm-modal-layer--custom,
+  .tm-modal-layer--custom > [role="dialog"],
+  .tm-modal-layer[data-closing] .tm-modal-backdrop,
+  .tm-modal-layer[data-closing] .tm-modal-panel,
+  .tm-modal-layer--custom[data-closing],
+  .tm-modal-layer--custom[data-closing] > [role="dialog"] {
+    translate: none;
+    scale: none;
+    transition: opacity 100ms ease-out;
+  }
+
+  @starting-style {
+    .tm-modal-panel,
+    .tm-modal-layer--custom > [role="dialog"] {
+      translate: none;
+      scale: none;
+    }
+  }
 }
 
 html,
@@ -1374,29 +1762,20 @@ html.theme-revealing::view-transition-new(themis-theme-icon) {
 .organization-modal-scroll {
   scroll-behavior: smooth;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(99 102 241 / 0.45) transparent;
-}
-
-.organization-modal-scroll::-webkit-scrollbar {
-  width: 7px;
-}
-
-.organization-modal-scroll::-webkit-scrollbar-track {
-  margin: 1rem 0;
-  background: transparent;
-}
-
-.organization-modal-scroll::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: rgb(99 102 241 / 0.45);
-  background-clip: padding-box;
+  scrollbar-width: none;
 }
 
 .organization-table-scroll {
-  scrollbar-color: rgb(100 116 139 / 0.45) transparent;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+@supports not (scrollbar-width: none) {
+  .organization-modal-scroll::-webkit-scrollbar,
+  .organization-table-scroll::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 
 @container organization-page (max-width: 760px) {
