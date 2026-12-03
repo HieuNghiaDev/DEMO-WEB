@@ -3,6 +3,7 @@ import test from 'node:test'
 import { resolve } from 'node:path'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router-dom'
 import { loadTypeScript } from './helpers/loadTypeScript.mjs'
 
 const feature = file => resolve(`src/features/drive-workspace/${file}`)
@@ -79,9 +80,9 @@ test('Drive errors do not expose SQL, bearer credentials or backend paths',()=>{
 
 test('editing dialogs keep original name, explain trash/revision semantics and accept UTF-8 editing',()=>{
   const ui={Button:({children,...props})=>React.createElement('button',{type:'button',disabled:props.disabled},children),ModalShell:({title,children,footer})=>React.createElement('section',{'aria-label':title},children,footer)}
-  const Dialog=loadTypeScript(feature('DriveWorkspaceDialog.tsx'),new Map([[resolve('src/components/ui'),ui],[feature('api.ts'),{}]])).default
+  const Dialog=loadTypeScript(feature('DriveWorkspaceDialog.tsx'),new Map([[resolve('src/components/ui'),ui],[feature('api.ts'),{}],[resolve('src/features/authentication/authentication.css'),{}]])).default
   const item={id:'original',name:'R-45_原本.txt',version:'7',mimeType:'text/plain'}
-  const render=dialog=>renderToStaticMarkup(React.createElement(Dialog,{dialog,onClose(){},onSaved(){}}))
+  const render=dialog=>renderToStaticMarkup(React.createElement(MemoryRouter,null,React.createElement(Dialog,{dialog,onClose(){},onSaved(){}})))
   assert.match(render({action:'rename',item}),/value="R-45_原本.txt"/)
   assert.match(render({action:'trash',item}),/完全には削除されません/)
   assert.match(render({action:'replace',item,text:'日本語・tiếng Việt'}),/日本語・tiếng Việt/)
@@ -133,6 +134,7 @@ test('only a confirmed pre-write code collision unlocks the create form; uncerta
     const calls=[]
     const Dialog=loadTypeScript(feature('DriveWorkspaceDialog.tsx'),new Map([
       ['react',react],[resolve('src/components/ui'),{}],
+      [resolve('src/features/authentication/authentication.css'),{}],
       [feature('api.ts'),{driveError:()=> 'Safe failure',driveWorkspaceApi:{mutate:async(...args)=>{calls.push(args);throw failure}}}],
     ])).default
     const tree=Dialog({dialog:{action:'create_client',item:{id:'root',name:'Root'}},onClose(){},onSaved(){throw Error('Unexpected success')},caseTypes:[{prefix:'R',name:'労災'}]})
@@ -145,6 +147,60 @@ test('only a confirmed pre-write code collision unlocks the create form; uncerta
     assert.equal(updates.some(([state,value])=>state===7 && value===false),collision)
     assert.equal(updates.some(([state])=>state===0),collision)
     assert.equal(updates.some(([state,value])=>state===7 && value===true),true)
+  }
+})
+
+test('trash sends OTP only in the body of the exact mutation, and result checks do not resend it',async()=>{
+  const calls=[]
+  const transport={get:async(...args)=>{calls.push(['get',...args]);return {data:{enabled:true}}},post:async(...args)=>{calls.push(['post',...args]);return {data:{item:{id:'one'},operation_id:1}}}}
+  const {driveWorkspaceApi}=loadTypeScript(feature('api.ts'),new Map([[resolve('src/services/api.ts'),transport]]))
+  const {signal}=new AbortController()
+  assert.equal((await driveWorkspaceApi.mfaSettings(signal)).enabled,true)
+  assert.equal(calls[0][1],'/mfa/settings')
+  await driveWorkspaceApi.mutate('trash','one','stable-key',{expected_version:'4'},undefined,'001234')
+  await driveWorkspaceApi.mutate('trash','one','stable-key',{expected_version:'4'})
+  assert.equal(calls[1][1],'/drive-workspace-v2/operations')
+  assert.equal(calls[1][2].get('otp'),'001234')
+  assert.equal(calls[1][2].get('target_id'),'one')
+  assert.equal(calls[2][2].has('otp'),false)
+  assert.equal(calls[2][2].get('request_key'),'stable-key')
+})
+
+test('trash verification shows setup for unenrolled accounts, six code slots for enrolled accounts and no code on reconciliation',()=>{
+  for(const status of ['enabled','disabled','error','loading']) {
+    let state=0
+    const react={...React,useState:()=>[state++===0?status:0,()=>{}],useEffect:()=>{}}
+    const Verification=loadTypeScript(feature('DriveTrashVerification.tsx'),new Map([
+      ['react',react],[feature('api.ts'),{}],[resolve('src/features/authentication/authentication.css'),{}],
+    ])).default
+    const render=reconciling=>renderToStaticMarkup(React.createElement(MemoryRouter,null,React.createElement(Verification,{value:'',onChange(){},onReady(){},disabled:false,reconciling})))
+    const html=render(false)
+    assert.match(html,/href="\/system\/mfa"/)
+    if(status==='enabled') {assert.match(html,/inputMode="numeric"/);assert.match(html,/認証コード（6桁）/);assert.match(html,/pattern="\[0-9\]\{6\}"/)}
+    else assert.doesNotMatch(html,/id="drive-trash-otp"/)
+    if(status==='disabled') assert.match(html,/二段階認証が未設定/)
+    assert.doesNotMatch(render(true),/id="drive-trash-otp"/)
+  }
+})
+
+test('trash dialog clears code after submission, unlocks only a rejected OTP and keeps uncertain requests frozen',async()=>{
+  for(const [attempted,failure] of [[false,{response:{status:422,data:{code:'drive_trash_otp_invalid'}}}],[false,{response:{status:503,data:{}}}],[true,{response:{status:503,data:{}}}]]) {
+    const values=['same-key','','','',undefined,false,'',attempted,{}, {},false,'001234',true]
+    const updates=[];let index=0;const calls=[]
+    const react={...React,useState:()=>{const current=index++;return [values[current],value=>updates.push([current,value])]},useRef:()=>({current:null})}
+    const Dialog=loadTypeScript(feature('DriveWorkspaceDialog.tsx'),new Map([
+      ['react',react],[resolve('src/components/ui'),{}],[resolve('src/features/authentication/authentication.css'),{}],
+      [feature('api.ts'),{driveError:()=> 'Safe error',driveWorkspaceApi:{mutate:async(...args)=>{calls.push(args);throw failure}}}],
+    ])).default
+    const tree=Dialog({dialog:{action:'trash',item:{id:'target',name:'Target.pdf',version:'3'}},onClose(){},onSaved(){throw Error('Unexpected success')}})
+    tree.props.footer.props.children[1].props.onClick()
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(calls.length,1)
+    assert.equal(calls[0][2],'same-key')
+    assert.equal(calls[0][5],attempted?undefined:'001234')
+    assert.equal(updates.some(([state,value])=>state===11 && value===''),true)
+    assert.equal(updates.some(([state,value])=>state===7 && value===false),failure.response.status===422)
+    assert.equal(updates.some(([state])=>state===0),false)
   }
 })
 

@@ -4,6 +4,7 @@ import { Button, ModalShell } from '../../components/ui'
 import { driveError, driveWorkspaceApi, type DriveAction, type DriveItem, type DriveCaseType, type DriveClientDraft } from './api'
 import DriveWorkspaceClientFields from './DriveWorkspaceClientFields'
 import DriveClientReferenceInput from './DriveClientReferenceInput'
+import DriveTrashVerification from './DriveTrashVerification'
 import { driveClientErrors, emptyDriveClient, normalizeKana } from './clientFields'
 
 export type WorkspaceDialog = { action: DriveAction; item: DriveItem; text?: string }
@@ -61,6 +62,8 @@ export default function DriveWorkspaceDialog({
   const [client, setClient] = useState<DriveClientDraft>(emptyDriveClient)
   const [clientErrors, setClientErrors] = useState<Partial<Record<keyof DriveClientDraft, string>>>({})
   const [referenceReady, setReferenceReady] = useState(false)
+  const [trashOtp, setTrashOtp] = useState('')
+  const [trashMfaReady, setTrashMfaReady] = useState(false)
   const fieldsRef = useRef<HTMLDivElement>(null)
   const modalCloseRef = useRef<(() => void) | null>(null)
   const animatedClose = () => (modalCloseRef.current ? modalCloseRef.current() : onClose())
@@ -71,6 +74,7 @@ export default function DriveWorkspaceDialog({
 
   async function save() {
     if (saving) return
+    if (action === 'trash' && !attempted && (!trashMfaReady || !/^[0-9]{6}$/.test(trashOtp))) return
     if (action === 'create_client') {
       if (!referenceReady && !attempted) return
       const errors = driveClientErrors(client, caseTypes)
@@ -101,6 +105,8 @@ export default function DriveWorkspaceDialog({
     setSaving(true)
     setAttempted(true)
     setError('')
+    const submittedOtp = action === 'trash' && !attempted ? trashOtp : undefined
+    if (action === 'trash') setTrashOtp('')
     try {
       const result = await driveWorkspaceApi.mutate(
         action,
@@ -123,11 +129,15 @@ export default function DriveWorkspaceDialog({
             : {}),
         },
         upload,
+        submittedOtp,
       )
       onSaved(action === 'trash' ? 'Google Driveのゴミ箱へ移動しました。' : action === 'restore' ? '元のフォルダーに復元しました。' : 'Google Driveで操作が完了しました。', result.item)
     } catch (err) {
       setError(driveError(err))
       const failure = err as {response?:{status?:number;data?:{code?:string}}}
+      if (action === 'trash' && failure.response?.status === 422 && failure.response.data?.code === 'drive_trash_otp_invalid') {
+        setAttempted(false) // The server consumed no OTP/intent; allow a fresh code with the same operation UUID.
+      }
       if (action === 'create_client' && failure.response?.status === 409 && failure.response.data?.code === 'drive_reference_unavailable') {
         // This code is returned only before an intent/Drive write. Other uncertain failures stay frozen.
         setAttempted(false)
@@ -158,7 +168,8 @@ export default function DriveWorkspaceDialog({
           <Button
             variant={action === 'trash' ? 'danger' : 'primary'}
             loading={saving}
-            disabled={action === 'create_client' && !referenceReady && !attempted}
+            disabled={(action === 'create_client' && !referenceReady && !attempted)
+              || (action === 'trash' && !attempted && (!trashMfaReady || !/^[0-9]{6}$/.test(trashOtp)))}
             onClick={() => void save()}
           >
             {attempted && error ? '同じ操作の結果を確認・再試行' : labels[action]}
@@ -302,11 +313,15 @@ export default function DriveWorkspaceDialog({
         )}
 
         {action === 'trash' && (
+          <>
           <p className="drive-v2-callout drive-v2-callout--warn">
             この項目をGoogle Driveのゴミ箱へ移動します。完全には削除されません。
             {item.is_folder && 'フォルダー内のファイルも通常の一覧から見えなくなります。フォルダーを復元すると元の構成に戻ります。保護対象の資料が含まれる場合は移動できません。'}
             現在のフォルダーで「ゴミ箱」を表示すると復元できます。
           </p>
+          <DriveTrashVerification value={trashOtp} onChange={setTrashOtp} onReady={setTrashMfaReady}
+            disabled={saving} reconciling={attempted}/>
+          </>
         )}
 
         {action === 'restore' && (

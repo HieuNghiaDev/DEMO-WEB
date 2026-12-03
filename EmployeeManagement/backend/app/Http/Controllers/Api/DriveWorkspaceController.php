@@ -68,6 +68,7 @@ final class DriveWorkspaceController extends Controller
 
     public function mutate(Request $request): JsonResponse
     {
+        abort_if($request->input('action') === 'trash' && $request->query->count() > 0, 422, '認証コードはPOST本文に入力してください。');
         $data = $request->validate([
             'request_key' => ['required', 'uuid'], 'action' => ['required', 'in:create_folder,create_client,update_client,upload,rename,describe,replace,trash,restore'],
             'target_id' => ['required', 'string', 'max:160'], 'name' => ['nullable', 'string', 'max:255', 'not_regex:/[\p{C}]/u'],
@@ -79,6 +80,8 @@ final class DriveWorkspaceController extends Controller
             'client_region' => ['nullable', 'string', 'max:40', 'prohibited_unless:action,create_client,update_client'],
             'case_prefix' => ['required_if:action,create_client,update_client', Rule::in(CaseReferenceNumber::PREFIXES), 'prohibited_unless:action,create_client,update_client'],
             'client_reference' => ['sometimes', 'required', 'string', 'max:24', 'prohibited_unless:action,create_client'],
+            'otp' => ['sometimes', 'required', 'string', 'regex:/^[0-9]{6}$/D', 'prohibited_unless:action,trash'],
+            'mfa_verified' => ['prohibited'], 'recovery_code' => ['prohibited'],
             'parents' => ['prohibited'], 'permissions' => ['prohibited'], 'root_id' => ['prohibited'], 'user_id' => ['prohibited'],
         ], self::VALIDATION_MESSAGES, self::VALIDATION_ATTRIBUTES);
         $action = $data['action'];
@@ -95,7 +98,7 @@ final class DriveWorkspaceController extends Controller
         }
         $input = array_intersect_key($data, array_flip(['name', 'description', 'expected_version', 'client_name', 'client_name_kana', 'client_address', 'client_region', 'case_prefix', 'client_reference']));
         if ($action === 'describe') $input['description'] = $input['description'] ?? '';
-        return response()->json($this->workspace->mutate($request->user(), $data['request_key'], $action, $data['target_id'], $input, $file))
+        return response()->json($this->workspace->mutate($request->user(), $data['request_key'], $action, $data['target_id'], $input, $file, $data['otp'] ?? null))
             ->header('Cache-Control', 'private, no-store');
     }
 

@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\DriveWorkspaceOperation;
+use App\Models\User;
+use App\Services\Administration\Totp;
 use App\Services\DriveWorkspaceGateway;
 use App\Services\GoogleDriveService;
 use Illuminate\Http\Client\ConnectionException;
@@ -25,6 +27,10 @@ class DriveWorkspaceApiTest extends B21TestCase
     private int $created = 0;
     private array $nextRootPage = [];
     private array $folderPages = [];
+    private bool $autoTrashMfa = true;
+    private ?string $trashSecret = null;
+    private ?User $trashActor = null;
+    private ?string $trashToken = null;
 
     protected function setUp(): void
     {
@@ -62,11 +68,37 @@ class DriveWorkspaceApiTest extends B21TestCase
 
     private function op(string $action, string $target, array $fields = [], ?string $key = null)
     {
+        if ($action === 'trash' && $this->autoTrashMfa) {
+            if ($this->trashSecret === null) $this->enableTrashMfa();
+            $this->travel(31)->seconds();
+            $fields['otp'] ??= app(Totp::class)->code($this->trashSecret, now()->timestamp);
+        }
         $input = ['action' => $action, 'target_id' => $target, 'request_key' => $key ?? (string) Str::uuid(), ...$fields];
         if (! in_array($action, ['create_folder', 'create_client', 'upload'], true) && ! array_key_exists('expected_version', $input)) {
             $input['expected_version'] = $this->files[$target]['version'] ?? '1';
         }
         return $this->post('/api/drive-workspace-v2/operations', $input, ['Accept' => 'application/json']);
+    }
+
+    private function enableTrashMfa(): void
+    {
+        $user = auth()->user();
+        $this->trashActor = $user->fresh();
+        $this->app['auth']->forgetGuards(); $this->flushHeaders();
+        $login = ['email' => $user->email, 'password' => self::SYNTHETIC_PASSWORD];
+        $token = $this->postJson('/api/login', $login)->assertOk()->json('token');
+        $this->app['auth']->forgetGuards();
+        $challenge = $this->withToken($token)->postJson('/api/mfa/enrollment/opt-in', ['password' => self::SYNTHETIC_PASSWORD])
+            ->assertOk()->json('challenge');
+        $this->flushHeaders(); $this->app['auth']->forgetGuards();
+        $this->trashSecret = $this->postJson('/api/mfa/enrollment/start', compact('challenge'))->assertOk()->json('secret');
+        $this->postJson('/api/mfa/enrollment/confirm', ['challenge' => $challenge,
+            'otp' => app(Totp::class)->code($this->trashSecret, now()->timestamp)])->assertOk();
+        $challenge = $this->postJson('/api/login', $login)->assertStatus(202)->json('challenge');
+        $this->travel(31)->seconds();
+        $this->trashToken = $this->postJson('/api/mfa/login', ['challenge' => $challenge,
+            'otp' => app(Totp::class)->code($this->trashSecret, now()->timestamp)])->assertOk()->json('token');
+        $this->app['auth']->forgetGuards(); $this->withToken($this->trashToken);
     }
 
     private function provider(Request $request)
@@ -746,6 +778,122 @@ class DriveWorkspaceApiTest extends B21TestCase
         $this->op('trash', 'demo_root')->assertForbidden();
         $this->op('trash', 'empty')->assertOk();
         $this->assertSame('%PDF synthetic original', $this->bytes['original']);
+    }
+
+    public function test_trash_without_enrolled_mfa_is_denied_before_provider_access_even_with_client_flags(): void
+    {
+        $this->autoTrashMfa = false;
+        $this->op('trash', 'original', ['otp' => '123456'])->assertForbidden()->assertJsonPath('code', 'drive_trash_mfa_required');
+        $this->op('trash', 'original', ['otp' => '123456', 'mfa_verified' => true])->assertUnprocessable();
+        $this->assertFalse($this->files['original']['trashed']);
+        $this->assertDatabaseCount('drive_workspace_operations', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_trash_requires_fresh_otp_and_replay_cannot_authorize_another_file_or_operation(): void
+    {
+        $this->autoTrashMfa = false; $this->enableTrashMfa(); $this->travel(31)->seconds();
+        $otp = app(Totp::class)->code($this->trashSecret, now()->timestamp);
+        $bad = ($otp[0] === '0' ? '1' : '0').substr($otp, 1);
+        $key = (string) Str::uuid();
+        $this->op('trash', 'original', ['otp' => $bad], $key)->assertUnprocessable()->assertJsonPath('code', 'drive_trash_otp_invalid');
+        $this->op('trash', 'original', [], $key)->assertUnprocessable();
+        $this->assertSame([], $this->writes);
+        $this->assertDatabaseCount('drive_workspace_operations', 0);
+        $this->op('trash', 'original', ['otp' => $otp, 'expected_version' => '1'], $key)->assertOk();
+        $this->op('trash', 'translation', ['otp' => $otp])->assertUnprocessable();
+        $this->op('trash', 'translation', ['otp' => $otp], $key)->assertConflict();
+        $this->op('trash', 'original', ['expected_version' => '1'], $key)->assertOk(); // Readback, never another write/OTP.
+        $this->assertCount(1, $this->writes);
+        $this->assertFalse($this->files['translation']['trashed']);
+        $history = $this->getJson('/api/drive-workspace-v2/history?action=trash')->assertOk();
+        $history->assertJsonMissingPath('operations.0.before.trash_authorization');
+        $this->assertStringNotContainsString('"'.$otp.'"', json_encode(DriveWorkspaceOperation::sole()->getAttributes()));
+        $this->assertDatabaseHas('security_audit_logs', ['event' => 'administration.drive_trash_authorized', 'user_id' => $this->trashActor->id]);
+        foreach ($this->writes as $write) $this->assertArrayNotHasKey('otp', $write[2]);
+    }
+
+    public function test_trash_otp_cannot_be_sent_in_url_or_as_recovery_code_or_on_other_actions(): void
+    {
+        $this->autoTrashMfa = false; $this->enableTrashMfa();
+        $this->postJson('/api/drive-workspace-v2/operations?otp=123456', ['action' => 'trash', 'target_id' => 'original',
+            'request_key' => (string) Str::uuid(), 'expected_version' => '1'])->assertUnprocessable();
+        $this->op('trash', 'original', ['otp' => '12345'])->assertUnprocessable();
+        $this->op('trash', 'original', ['recovery_code' => str_repeat('a', 32)])->assertUnprocessable();
+        $this->op('rename', 'original', ['name' => 'Changed.pdf', 'otp' => '123456'])->assertUnprocessable();
+        $this->assertSame([], $this->writes);
+        $this->assertDatabaseCount('drive_workspace_operations', 0);
+    }
+
+    public function test_trash_factor_attempt_budget_applies_across_operation_keys(): void
+    {
+        $this->autoTrashMfa = false; $this->enableTrashMfa(); $this->travel(61)->seconds();
+        $otp = app(Totp::class)->code($this->trashSecret, now()->timestamp);
+        $bad = ($otp[0] === '0' ? '1' : '0').substr($otp, 1);
+        for ($i = 0; $i < 5; $i++) $this->op('trash', 'original', ['otp' => $bad])->assertUnprocessable();
+        $this->op('trash', 'original', ['otp' => $otp])->assertUnprocessable();
+        $this->assertSame([], $this->writes);
+        $this->assertDatabaseCount('drive_workspace_operations', 0);
+        $this->travel(61)->seconds();
+        $this->op('trash', 'original', ['otp' => app(Totp::class)->code($this->trashSecret, now()->timestamp)])->assertOk();
+    }
+
+    public function test_trash_audit_failure_rolls_back_otp_and_intent_before_drive_write(): void
+    {
+        $this->autoTrashMfa = false; $this->enableTrashMfa(); $this->travel(31)->seconds();
+        $step = \Illuminate\Support\Facades\DB::table('account_mfa')->where('user_id', $this->trashActor->id)->value('last_step');
+        \Illuminate\Support\Facades\Schema::drop('security_audit_logs'); // Synthetic RAM failure injection only.
+        $this->op('trash', 'original', ['otp' => app(Totp::class)->code($this->trashSecret, now()->timestamp)])->assertStatus(500);
+        $this->assertSame($step, \Illuminate\Support\Facades\DB::table('account_mfa')->where('user_id', $this->trashActor->id)->value('last_step'));
+        $this->assertDatabaseCount('drive_workspace_operations', 0);
+        $this->assertSame([], $this->writes);
+        $this->assertFalse($this->files['original']['trashed']);
+    }
+
+    public function test_unknown_trash_can_only_be_reconciled_by_the_authorizing_mfa_session(): void
+    {
+        $this->autoTrashMfa = false; $this->enableTrashMfa(); $this->travel(31)->seconds();
+        $key = (string) Str::uuid();
+        $this->losePatchResponse = true;
+        $this->op('trash', 'original', ['otp' => app(Totp::class)->code($this->trashSecret, now()->timestamp)], $key)->assertStatus(503);
+        $original = $this->trashToken;
+        $this->app['auth']->forgetGuards(); $this->flushHeaders();
+        $challenge = $this->postJson('/api/login', ['email' => $this->trashActor->email, 'password' => self::SYNTHETIC_PASSWORD])->assertStatus(202)->json('challenge');
+        $this->travel(31)->seconds();
+        $next = $this->postJson('/api/mfa/login', ['challenge' => $challenge,
+            'otp' => app(Totp::class)->code($this->trashSecret, now()->timestamp)])->assertOk()->json('token');
+        $this->app['auth']->forgetGuards(); $this->withToken($next);
+        $this->op('trash', 'original', ['expected_version' => '1'], $key)->assertForbidden();
+        $this->app['auth']->forgetGuards(); $this->withToken($original);
+        $this->op('trash', 'original', ['expected_version' => '1'], $key)->assertOk();
+        $this->assertCount(1, $this->writes);
+    }
+
+    public function test_old_unverified_trash_intent_does_not_become_an_mfa_authorization(): void
+    {
+        $this->autoTrashMfa = false; $this->enableTrashMfa(); $this->travel(31)->seconds();
+        $key = (string) Str::uuid(); $this->losePatchResponse = true;
+        $this->op('trash', 'original', ['otp' => app(Totp::class)->code($this->trashSecret, now()->timestamp)], $key)->assertStatus(503);
+        $operation = DriveWorkspaceOperation::sole(); $before = $operation->before; unset($before['trash_authorization']);
+        $operation->update(['before' => $before]);
+        $this->op('trash', 'original', ['expected_version' => '1'], $key)->assertForbidden();
+        $this->assertCount(1, $this->writes);
+        $this->assertSame('unknown', $operation->fresh()->status);
+    }
+
+    public function test_mfa_state_changes_revoke_the_ability_to_reconcile_or_start_trash(): void
+    {
+        $this->autoTrashMfa = false; $this->enableTrashMfa(); $this->travel(31)->seconds();
+        $key = (string) Str::uuid(); $this->losePatchResponse = true;
+        $this->op('trash', 'original', ['otp' => app(Totp::class)->code($this->trashSecret, now()->timestamp)], $key)->assertStatus(503);
+        $db = \Illuminate\Support\Facades\DB::table('account_mfa')->where('user_id', $this->trashActor->id);
+        $version = $db->value('version'); $db->increment('version');
+        $this->op('trash', 'original', ['expected_version' => '1'], $key)->assertUnauthorized();
+        $db->update(['version' => $version, 'confirmed_at' => null]);
+        $this->op('trash', 'original', ['expected_version' => '1'], $key)->assertForbidden();
+        $this->op('trash', 'translation', ['otp' => '123456'])->assertForbidden();
+        $this->assertCount(1, $this->writes);
+        $this->assertFalse($this->files['translation']['trashed']);
     }
 
     public function test_nonempty_folder_trash_and_restore_keep_children_bytes_ids_and_parent_links(): void

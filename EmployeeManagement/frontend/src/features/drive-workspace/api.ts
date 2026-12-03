@@ -20,6 +20,9 @@ export type DriveOperation = { id: number; actor_name: string; action: DriveActi
 export type DriveHistoryPage = { operations: DriveOperation[]; next_before_id: number | null }
 const base = '/drive-workspace-v2'
 export const driveWorkspaceApi = {
+  async mfaSettings(signal: AbortSignal) {
+    return (await api.get<{enabled:boolean;required:boolean}>('/mfa/settings', {signal})).data
+  },
   async clientReference(prefix: string, reference: string | undefined, signal: AbortSignal) {
     return (await api.get<{reference:string;available:boolean;suggested_reference:string}>(`${base}/client-reference`, {
       params: {case_prefix:prefix, ...(reference ? {client_reference:reference} : {})}, signal, timeout:60_000,
@@ -31,11 +34,12 @@ export const driveWorkspaceApi = {
   async detail(id: string, signal?: AbortSignal) {
     return (await api.get<{ item: DriveItem }>(`${base}/items/${encodeURIComponent(id)}`, { signal, timeout: 60_000 })).data.item
   },
-  async mutate(action: DriveAction, target: string, key: string, fields: { name?: string; description?: string; expected_version?: string } & Partial<DriveClientDraft>, file?: File) {
+  async mutate(action: DriveAction, target: string, key: string, fields: { name?: string; description?: string; expected_version?: string } & Partial<DriveClientDraft>, file?: File, otp?: string) {
     const data = new FormData()
     data.append('action', action); data.append('target_id', target); data.append('request_key', key)
     for (const [name, value] of Object.entries(fields)) if (value !== undefined) data.append(name, value)
     if (file) data.append('file', file)
+    if (action === 'trash' && otp !== undefined) data.append('otp', otp)
     return (await api.post<{item:DriveItem;operation_id:number}>(`${base}/operations`, data, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120_000 })).data
   },
   async download(id: string, signal?: AbortSignal) {
@@ -52,7 +56,9 @@ export function safeDriveUrl(value: string): string | null {
 }
 
 export function driveError(error: unknown): string {
-  const data = error as { response?: {status?:number;data?:{message?:string;errors?:Record<string,string[]>}} }
+  const data = error as { response?: {status?:number;data?:{message?:string;code?:string;errors?:Record<string,string[]>}} }
+  if (data.response?.status === 403 && data.response.data?.code === 'drive_trash_mfa_required') return '削除には二段階認証を有効にしてログインする必要があります。セキュリティ設定を確認してください。'
+  if (data.response?.status === 422 && data.response.data?.code === 'drive_trash_otp_invalid') return '認証コードが正しくないか使用済みです。認証アプリの新しい6桁のコードを入力してください。'
   if (data.response?.status === 403) return 'この操作を行う権限がありません。'
   if (data.response?.status === 401) return 'セッションの有効期限が切れました。再度ログインしてください。'
   if (data.response?.status === 413) return 'ファイルサイズがサーバーの上限を超えています。'

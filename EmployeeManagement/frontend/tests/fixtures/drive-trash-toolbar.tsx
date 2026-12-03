@@ -26,9 +26,11 @@ driveWorkspaceApi.list = async (folder, q, trashed, _signal, _page, prefix) => (
   case_types: [{prefix: 'R', name: '労災'}, {prefix: 'KT', name: '交通事故'}], observed_at: '2026-12-02T00:00:00Z', next_page_token: null, can_write: true,
 })
 driveWorkspaceApi.detail = async id => ({...(items.find(item => item.id === id) ?? rootItem)})
-driveWorkspaceApi.mutate = async (action, id, key, fields) => {
+driveWorkspaceApi.mfaSettings = async () => ({enabled: params.get('mfa') !== 'off', required:false})
+driveWorkspaceApi.mutate = async (action, id, key, fields, _file, otp) => {
   if (results.has(key)) return results.get(key)!
   if (action !== 'trash' && action !== 'restore') throw new Error('Only trash/restore are enabled in this fixture')
+  if (action === 'trash' && otp !== '123456') throw {response:{status:422,data:{code:'drive_trash_otp_invalid'}}}
   const item = items.find(item => item.id === id)!
   if (fields.expected_version !== item.version) throw {response: {status: 409}}
   item.trashed = action === 'trash'; item.version = String(Number(item.version) + 1); writes++

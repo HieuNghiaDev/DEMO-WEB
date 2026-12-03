@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\DriveWorkspaceOperation;
 use App\Models\User;
+use App\Services\Administration\MfaAuthenticationService;
+use App\Services\Administration\VerifiedMfaSessions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +17,8 @@ use Throwable;
 final class DriveWorkspaceService
 {
     private array $protectionCache = [];
-    public function __construct(private readonly DriveWorkspaceGateway $drive, private readonly DriveWorkspaceClientFolders $customers) {}
+    public function __construct(private readonly DriveWorkspaceGateway $drive, private readonly DriveWorkspaceClientFolders $customers,
+        private readonly MfaAuthenticationService $mfa) {}
 
     public function root(User $actor): string
     {
@@ -89,20 +92,28 @@ final class DriveWorkspaceService
         abort(422, 'フォルダー階層が深すぎます。この項目はDriveで直接開いてください。');
     }
 
-    public function mutate(User $actor, string $key, string $action, string $id, array $input, ?UploadedFile $upload): array
+    public function mutate(User $actor, string $key, string $action, string $id, array $input, ?UploadedFile $upload, #[\SensitiveParameter] ?string $otp = null): array
     {
         $root = $this->root($actor);
         abort_unless($this->drive->canWrite(), 503, '接続中のGoogle Driveには書き込み権限がありません。');
+        $trashToken = $action === 'trash' ? $this->mfa->driveTrashSession($actor) : null;
         $hash = hash('sha256', json_encode([$action, $id, $input, $upload ? hash_file('sha256', $upload->getRealPath()) : null], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
-        return Cache::lock('drive-v2:operation:'.hash('sha256', $root.'|'.$key), 180)->block(5, function () use ($actor, $root, $key, $action, $id, $input, $upload, $hash) {
+        return Cache::lock('drive-v2:operation:'.hash('sha256', $root.'|'.$key), 180)->block(5, function () use ($actor, $root, $key, $action, $id, $input, $upload, $hash, $otp, $trashToken) {
             $operation = DriveWorkspaceOperation::where('root_id', $root)->where('request_key', $key)->first();
             if ($operation) {
                 abort_unless((int) $operation->user_id === (int) $actor->id && hash_equals($operation->input_hash, $hash), 409, 'この操作IDは別のリクエストで使用されています。');
+                if ($action === 'trash') {
+                    $authorization = $operation->before['trash_authorization'] ?? [];
+                    abort_unless(($authorization['token_id'] ?? null) === $trashToken->id
+                        && (int) ($authorization['mfa_version'] ?? -1) === (int) $trashToken->mfa_version
+                        && hash_equals((string) ($authorization['identity_hash'] ?? ''), VerifiedMfaSessions::identityHash($actor->fresh())), 403,
+                        'この削除操作を認証したセッションではありません。Driveの状態と操作履歴を確認してください。');
+                }
                 if ($operation->status === 'completed') return $operation->result;
                 return Cache::lock('drive-v2:file:'.hash('sha256', $root.'|'.$id), 180)->block(5,
                     fn () => $this->reconcile($operation, $root));
             }
-            return Cache::lock('drive-v2:file:'.hash('sha256', $root.'|'.$id), 180)->block(5, function () use ($actor, $root, $key, $action, $id, $input, $upload, $hash) {
+            return Cache::lock('drive-v2:file:'.hash('sha256', $root.'|'.$id), 180)->block(5, function () use ($actor, $root, $key, $action, $id, $input, $upload, $hash, $otp) {
                 [$file, $chain] = $this->scoped($id, $root, $action === 'restore');
                 $creating = in_array($action, ['create_folder', 'create_client', 'upload'], true);
                 if ($creating) {
@@ -160,7 +171,14 @@ final class DriveWorkspaceService
                     ? $this->customers->reserve($attributes, $root, $this->customers->details($input), $input['client_reference'] ?? null)
                     : ($action === 'update_client' && $changingClientCategory && $updateClientDetails
                         ? $this->customers->reserve($attributes, $root, $updateClientDetails)
-                        : DriveWorkspaceOperation::create($attributes));
+                        : ($action === 'trash'
+                            ? $this->mfa->authorizeDriveTrash($actor, $otp, function (array $authorization) use ($actor, $root, $attributes) {
+                                abort_unless($this->root($actor->fresh()) === $root && $this->drive->canWrite(), 403);
+                                return DriveWorkspaceOperation::create([
+                                    ...$attributes, 'before' => [...$attributes['before'], 'trash_authorization' => $authorization],
+                                ]);
+                            })
+                            : DriveWorkspaceOperation::create($attributes)));
                 $customerMetadata = null;
                 if ($action === 'update_client' && $updateClientDetails && $updateClientCategory) {
                     $targetReference = $changingClientCategory
@@ -334,6 +352,11 @@ final class DriveWorkspaceService
         $records = $query->latest('id')->limit(11)
             ->get(['id', 'actor_name', 'action', 'status', 'before', 'result', 'created_at', 'updated_at']);
         $operations = $records->take(10)->values();
+        foreach ($operations as $operation) {
+            $before = $operation->before ?? [];
+            unset($before['trash_authorization']);
+            $operation->before = $before; // Response projection only; never rewrite the journal.
+        }
         return ['operations' => $operations->all(), 'next_before_id' => $records->count() > 10 ? $operations->last()->id : null];
     }
 

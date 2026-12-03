@@ -28,6 +28,36 @@ final class MfaAuthenticationService
         }, $user);
     }
 
+    /** Drive trash requires an existing enrolled factor and a real verified Sanctum session. */
+    public function driveTrashSession(User $actor): \Laravel\Sanctum\PersonalAccessToken
+    {
+        $sessionActor = request()->user();
+        $token = $sessionActor instanceof User && $sessionActor->id === $actor->id
+            ? $this->sessions->token($actor, $sessionActor->currentAccessToken()) : null;
+        abort_unless($token, response()->json(['code' => 'drive_trash_mfa_required',
+            'message' => '削除には二段階認証の設定と認証済みのログインが必要です。設定から二段階認証を有効にしてください。'], 403));
+        return $token;
+    }
+
+    /** OTP consumption, the exact Drive intent and required audit commit together before remote I/O. */
+    public function authorizeDriveTrash(User $actor, #[SensitiveParameter] ?string $otp, callable $reserve): \App\Models\DriveWorkspaceOperation
+    {
+        $result = $this->guard->run(function () use ($actor, $otp, $reserve) {
+            $current = $this->active($actor->id);
+            $token = $this->driveTrashSession($current);
+            if ($otp === null || ! $this->acceptOtp($current, $otp)) return false;
+            $operation = $reserve(['token_id' => $token->id, 'identity_hash' => VerifiedMfaSessions::identityHash($current),
+                'mfa_version' => $token->mfa_version, 'authorized_at' => now()->toISOString()]);
+            $this->record($current, 'administration.drive_trash_authorized');
+            return $operation;
+        }, $actor);
+        if ($result === false) {
+            abort(response()->json(['code' => 'drive_trash_otp_invalid',
+                'message' => '認証コードが正しくないか使用済みです。認証アプリの新しい6桁のコードを入力してください。'], 422));
+        }
+        return $result;
+    }
+
     public function beginOptionalEnrollment(User $user, #[SensitiveParameter] string $password): array
     {
         return $this->guard->run(function () use ($user, $password): array {
