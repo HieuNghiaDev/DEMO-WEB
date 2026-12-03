@@ -343,7 +343,7 @@ export function DriveWorkspace({ allowed }: { allowed: boolean }) {
     return (
       <EmptyState
         title="案件管理の権限がありません"
-        description="このデモの利用には案件管理の権限が必要です。"
+        description="この画面の利用には案件管理の権限が必要です。"
       />
     )
   }
@@ -364,7 +364,7 @@ export function DriveWorkspace({ allowed }: { allowed: boolean }) {
                 {trashed ? 'ゴミ箱表示中' : 'Drive直接連携'}
               </span>
             </div>
-            <h1>デモ：案件管理 v2</h1>
+            <h1>案件管理</h1>
             <p>元のフォルダー構成とファイル名をそのまま表示し、操作はGoogle Driveに直接反映されます。</p>
           </div>
         </div>

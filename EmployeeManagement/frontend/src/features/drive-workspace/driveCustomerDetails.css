@@ -392,18 +392,64 @@
   color: var(--tm-primary);
 }
 
-@media (max-width: 480px) {
+@media (max-width: 600px) {
   .drive-customer-header {
-    padding: 14px 16px;
+    padding: max(14px, env(safe-area-inset-top, 0px)) 16px 14px;
   }
   .drive-customer-body {
-    padding: 14px 16px 18px;
+    padding: 14px 16px 20px;
+  }
+  .drive-customer-card {
+    padding: 12px 14px;
+  }
+  .drive-customer-inline-edit {
+    min-height: 32px;
+    padding: 0 11px;
+    font-size: 12px;
   }
   .drive-customer-info > div {
-    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-columns: 84px minmax(0, 1fr);
     gap: 10px;
   }
   .drive-customer-footer {
-    padding-inline: 16px;
+    flex-wrap: wrap;
+    padding: 12px 16px max(14px, env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+  }
+  .drive-customer-footer > button {
+    flex: 1 1 auto;
+    min-height: 38px;
+    justify-content: center;
+  }
+  .drive-customer-drive-link {
+    flex: 1 1 100%;
+    justify-content: center;
+    margin-right: 0;
+    min-height: 38px;
+    order: 2;
+  }
+}
+
+@media (max-width: 360px) {
+  .drive-customer-info > div {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+}
+
+@media (pointer: coarse) {
+  .drive-customer-form :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .drive-customer-copy-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .drive-customer-inline-edit {
+    min-height: 36px;
+  }
+  .drive-customer-footer > button,
+  .drive-customer-drive-link {
+    min-height: 42px;
   }
 }

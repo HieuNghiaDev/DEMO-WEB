@@ -67,7 +67,8 @@ export default function DriveItemActions({item, trashed, disabled, onDetail, onA
       onClick={() => {
         if (position) return close(true)
         const rect = trigger.current!.getBoundingClientRect()
-        const height = Math.min(entries.length * 38 + 12, window.innerHeight - 16)
+        const rowHeight = window.matchMedia?.('(pointer: coarse)').matches ? 44 : 38
+        const height = Math.min(entries.length * rowHeight + 14, window.innerHeight - 16)
         setPosition({left:Math.max(8,Math.min(rect.right - 216, window.innerWidth - 224)),top:rect.bottom + height + 6 > window.innerHeight ? Math.max(8,rect.top-height-6) : rect.bottom+6})
       }}><MoreHorizontal size={17} /></IconButton>
     {position && createPortal(<div id={id} ref={menu} role="menu" data-row-actions aria-label={`${item.name}の操作メニュー`}

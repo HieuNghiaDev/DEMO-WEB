@@ -78,7 +78,7 @@ export default function Sidebar() {
     { path: '/', name: t('navigation.employeeRoom'), icon: Home },
     { path: '/organization', name: t('navigation.organization'), icon: UsersRound },
     { path: '/quests', name: t('navigation.businessQuest'), icon: FolderKanban, paused: true },
-    ...(user?.permission_names.includes('case.view') ? [{ path: '/drive-workspace-v2', name: 'デモ：案件管理 v2', icon: FolderSync }] : []),
+    ...(user?.permission_names.includes('case.view') ? [{ path: '/drive-workspace-v2', name: '案件管理', icon: FolderSync }] : []),
     { path: '/quick-history', name: (i18n.resolvedLanguage ?? i18n.language).startsWith('vi') ? quickHistoryCopy.vi.title : quickHistoryCopy.ja.title, icon: History },
     { path: '/visa-progress', name: t('navigation.visaProgress'), icon: FileSpreadsheet },
     { path: '/ai', name: t('navigation.aiEmployee'), icon: BotMessageSquare },

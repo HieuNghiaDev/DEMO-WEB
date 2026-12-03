@@ -11,9 +11,9 @@ export default function CaseManagementPaused() {
     <PageHeader title="案件管理" description="旧案件管理" />
     <div className="mt-5" role="status">
       <EmptyState title="案件管理は一時停止中です" icon={<LockKeyhole size={22} aria-hidden="true"/>}
-        description="現在、旧案件管理画面の利用を一時停止しています。再開まで「デモ：案件管理 v2」をご利用ください。"
+        description="現在、旧案件管理画面の利用を一時停止しています。再開まで「案件管理」をご利用ください。"
         action={canUseDrive
-          ? <Button icon={<FolderSync size={16}/>} onClick={() => navigate('/drive-workspace-v2')}>デモ：案件管理 v2を開く</Button>
+          ? <Button icon={<FolderSync size={16}/>} onClick={() => navigate('/drive-workspace-v2')}>案件管理を開く</Button>
           : <Button variant="outline" onClick={() => navigate('/')}>社員ルームへ戻る</Button>} />
     </div>
   </div>
