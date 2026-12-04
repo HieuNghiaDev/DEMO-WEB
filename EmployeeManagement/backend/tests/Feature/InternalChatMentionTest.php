@@ -147,4 +147,68 @@ class InternalChatMentionTest extends B21TestCase
             ->assertCreated()->assertJsonPath('message.mentions.0.user_id', $this->recipient->id)->assertJsonPath('message.attachments.0.name', 'test.pdf');
         $this->assertDatabaseCount('chat_messages', 1);
     }
+
+    public function test_all_notifies_all_eligible_members_across_offices_without_duplicates_or_sender_notice(): void
+    {
+        $other = $this->fixtureUser('mention-all-other', []);
+        $office = \App\Models\Office::create(['office_code' => 'ALL-TEST', 'name' => 'Synthetic second office', 'status' => 'active']);
+        $other->employee->update(['office_id' => $office->id]);
+        $inactive = $this->fixtureUser('mention-all-inactive', []);
+        $inactive->update(['is_active' => false]);
+        $pending = $this->fixtureUser('mention-all-pending', []);
+        $pending->forceFill(['activation_required' => true])->save();
+        $deleted = $this->fixtureUser('mention-all-deleted', []);
+        $deleted->employee->delete();
+        $payload = $this->payload();
+        $payload['text'] = '@all '.$payload['text'].' @all';
+        $payload['mentions'] = [
+            ['type' => 'all', 'start' => 0, 'end' => 4],
+            ['type' => 'user', 'user_id' => $this->recipient->id, 'start' => 8, 'end' => 16],
+        ];
+        $response = $this->postJson('/api/internal-chat/messages', $payload)->assertCreated()
+            ->assertJsonPath('message.mentions.0.type', 'all')->assertJsonPath('message.mentions.0.name', 'all')
+            ->assertJsonMissingPath('message.mentions.0.user_id');
+        $this->assertEqualsCanonicalizing([$this->recipient->id, $other->id], EmployeeNotification::pluck('user_id')->all());
+        foreach (EmployeeNotification::all() as $notice) {
+            $this->assertSame(['chat_message_id' => $response->json('message.id')], $notice->data);
+            $this->assertStringNotContainsString('確認をお願いします', $notice->message);
+        }
+        $this->postJson('/api/internal-chat/messages', $payload)->assertCreated();
+        $this->assertDatabaseCount('chat_messages', 1);
+        $this->assertDatabaseCount('employee_notifications', 2);
+        $newMember = $this->fixtureUser('mention-all-later', []);
+        $this->postJson('/api/internal-chat/messages', $payload)->assertCreated();
+        $this->assertFalse(EmployeeNotification::where('user_id', $newMember->id)->exists());
+    }
+
+    public function test_all_requires_a_real_standalone_label_and_rejects_forged_target_or_name(): void
+    {
+        $base = ['text' => '@all 確認', 'client_message_id' => (string) Str::uuid(), 'mentions' => [['type' => 'all', 'start' => 0, 'end' => 4]]];
+        foreach ([
+            [...$base, 'mentions' => [['type' => 'all', 'user_id' => $this->recipient->id, 'start' => 0, 'end' => 4]]],
+            [...$base, 'mentions' => [['type' => 'all', 'name' => 'all', 'start' => 0, 'end' => 4]]],
+            [...$base, 'text' => '@everyone'],
+            [...$base, 'text' => '@alligator'],
+            [...$base, 'text' => 'x@all', 'mentions' => [['type' => 'all', 'start' => 1, 'end' => 5]]],
+            [...$base, 'mentions' => [['type' => 'all', 'start' => 0, 'end' => 3]]],
+            [...$base, 'mentions' => [['type' => 'all', 'start' => 0, 'end' => 4], ['type' => 'all', 'start' => 0, 'end' => 4]]],
+        ] as $payload) $this->postJson('/api/internal-chat/messages', $payload)->assertUnprocessable();
+        $this->assertDatabaseCount('chat_messages', 0);
+        $this->assertDatabaseCount('employee_notifications', 0);
+        $this->postJson('/api/internal-chat/messages', [...$base, 'text' => '📎 @all。', 'mentions' => [['type' => 'all', 'start' => 3, 'end' => 7]]])
+            ->assertCreated()->assertJsonPath('message.mentions.0.start', 3);
+    }
+
+    public function test_all_recall_hides_mentions_and_notification_and_retry_cannot_change_targets(): void
+    {
+        $payload = ['text' => '@all 確認', 'client_message_id' => (string) Str::uuid(), 'mentions' => [['type' => 'all', 'start' => 0, 'end' => 4]]];
+        $id = $this->postJson('/api/internal-chat/messages', $payload)->assertCreated()->json('message.id');
+        $notice = EmployeeNotification::firstOrFail();
+        $access = app(CaseNotificationAccess::class);
+        $this->assertTrue($access->allows($notice, $this->recipient));
+        $this->postJson('/api/internal-chat/messages', [...$payload, 'mentions' => []])->assertConflict();
+        $this->patchJson("/api/internal-chat/messages/{$id}/recall")->assertOk();
+        $this->actingAs($this->recipient)->getJson("/api/internal-chat/messages/{$id}")->assertOk()->assertJsonPath('message.mentions', []);
+        $this->assertFalse($access->allows($notice, $this->recipient));
+    }
 }

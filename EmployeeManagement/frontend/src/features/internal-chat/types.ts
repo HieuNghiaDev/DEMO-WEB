@@ -6,9 +6,10 @@ export type ChatTranslations = Partial<Record<ChatTranslationPair, {
   language?: 'ja' | 'vi' | 'zh-Hans'
   text?: string
 }>>
-export type ChatDraftMention = { type: 'user'; user_id: number; start: number; end: number }
+export type ChatDraftMention = ({ type: 'user'; user_id: number } | { type: 'all' }) & { start: number; end: number }
 export type ChatMention = ChatDraftMention & { name: string }
 export type ChatMentionMember = { user_id: number; employee_id: number; name: string; employee_code: string; avatar_path: string | null }
+export type ChatMentionCandidate = ChatMentionMember | { user_id: 'all'; name: 'all'; employee_code: string }
 
 export type ChatMemberSummary = { member_count: number; online_count: number }
 export type ChatAttachment = { id: number; name: string; size: number; mime_type: string }

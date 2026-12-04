@@ -37,23 +37,34 @@ export async function enableChatSystemNotifications() {
 }
 
 export function listenForChatAudioGesture() {
-  const unlock = () => {
-    if (!window.AudioContext) return
-    audio ??= new AudioContext()
-    if (audio.state !== 'running') void audio.resume().catch(() => undefined)
-  }
-  window.addEventListener('pointerdown', unlock)
-  window.addEventListener('keydown', unlock)
+  const unlock = () => { void unlockChatAudio() }
+  window.addEventListener('pointerdown', unlock, true)
+  window.addEventListener('keydown', unlock, true)
   return () => {
-    window.removeEventListener('pointerdown', unlock)
-    window.removeEventListener('keydown', unlock)
+    window.removeEventListener('pointerdown', unlock, true)
+    window.removeEventListener('keydown', unlock, true)
     void audio?.close().catch(() => undefined)
     audio = undefined
   }
 }
 
+async function unlockChatAudio() {
+  try {
+    if (!window.AudioContext) return false
+    if (!audio || audio.state === 'closed') audio = new window.AudioContext()
+    if (audio.state !== 'running') await audio.resume()
+    return audio.state === 'running'
+  } catch {
+    return false
+  }
+}
+
+export async function testChatNotificationSound() {
+  try { return await unlockChatAudio() && playAlert(false) } catch { return false }
+}
+
 function playAlert(mention: boolean) {
-  if (!audio || audio.state !== 'running') return
+  if (!audio || audio.state !== 'running') return false
   const start = audio.currentTime
   for (const [index, frequency] of (mention ? [660, 880] : [520]).entries()) {
     const at = start + index * 0.12
@@ -64,16 +75,18 @@ function playAlert(mention: boolean) {
     volume.gain.exponentialRampToValueAtTime(0.12, at + 0.02)
     volume.gain.exponentialRampToValueAtTime(0.001, at + 0.15)
     note.connect(volume).connect(audio.destination)
+    note.onended = () => { note.disconnect(); volume.disconnect() }
     note.start(at)
     note.stop(at + 0.16)
   }
+  return true
 }
 
 export function chatAlertFor(messages: InternalChatMessage[], userId: number, afterId: number) {
   const incoming = messages.filter(message => message.id > afterId && !message.is_mine && !message.recalled_at)
   const newest = incoming.at(-1)
   if (!newest) return null
-  const mention = incoming.findLast(message => message.mentions?.some(tag => tag.type === 'user' && tag.user_id === userId))
+  const mention = incoming.findLast(message => message.mentions?.some(tag => tag.type === 'all' || (tag.type === 'user' && tag.user_id === userId)))
   return { latestId: newest.id, targetId: mention?.id ?? newest.id, mention: Boolean(mention) }
 }
 
@@ -85,6 +98,8 @@ export async function notifyIncomingChat(userId: number, messages: InternalChatM
     const foreground = document.visibilityState === 'visible' && document.hasFocus()
     const systemAllowed = (!foreground || !chatOpen) && chatNotificationEnabled(userId, 'system')
       && canShowChatSystemNotifications() && Notification.permission === 'granted'
+    // Resume an already user-unlocked context after a tab/background interruption.
+    if (audio && audio.state !== 'running' && audio.state !== 'closed') await audio.resume().catch(() => undefined)
     const claim = () => {
       if (signal.aborted) return null
       const afterId = Math.max(lastAlertByUser.get(userId) ?? 0, Number(localStorage.getItem(key)) || 0)
@@ -98,6 +113,8 @@ export async function notifyIncomingChat(userId: number, messages: InternalChatM
     if (!alert || signal.aborted) return
 
     const sound = alert.mention || regularSound
+    let played = false
+    try { played = sound && playAlert(alert.mention) } catch { /* The OS notification remains a fallback. */ }
     if (systemAllowed) {
       try {
         const registered = await registerWorker()
@@ -107,18 +124,16 @@ export async function notifyIncomingChat(userId: number, messages: InternalChatM
           body: alert.mention ? 'あなた宛てのメンションがあります。' : '新しいメッセージがあります。',
           icon: `${baseUrl}images/logoTHEMIS.png`,
           tag: `themis-chat-${userId}`,
-          silent: !sound || (foreground && audio?.state === 'running'),
+          silent: !sound || played,
           renotify: sound,
           data: { messageId: alert.targetId },
         }
         await worker.showNotification('THEMIS HQ · 社内チャット', options)
-        if (sound && foreground && !signal.aborted) playAlert(alert.mention)
         return
       } catch {
         // Keep in-page sound available if the browser cannot show a system alert.
       }
     }
-    if (sound && !signal.aborted) playAlert(alert.mention)
   } catch {
     // Notification and storage failures must never interrupt chat synchronization.
   }

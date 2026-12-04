@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type ChangeEvent, type KeyboardEvent, type Ref } from 'react'
 import { ChevronDown, Image as ImageIcon, Languages, LoaderCircle, Paperclip, Send, X } from 'lucide-react'
-import type { ChatDraftMention, ChatMentionMember, ChatReply, ChatTranslationPair } from './types'
-import { editMentions, mentionQuery } from './chatMentions'
+import type { ChatDraftMention, ChatMentionCandidate, ChatMentionMember, ChatReply, ChatTranslationPair } from './types'
+import { editMentions, mentionCandidates, mentionQuery } from './chatMentions'
 import { fetchChatMentionMembers } from './api'
 
 const imageExtensions = '.jpg,.jpeg,.png,.webp'
@@ -57,7 +57,7 @@ export default function ChatComposer({ variant, draft, files, onFiles, sendError
   const query = onMentionDraft && mentions.length < 10 ? mentionQuery(draft, caret, mentions) : null
   const queryKey = query ? `${query.start}:${query.end}:${query.search}` : ''
   const search = query && queryKey !== dismissed ? query.search : null
-  const candidates = suggestions?.query === search ? suggestions.members : []
+  const candidates = mentionCandidates(search, suggestions?.query === search ? suggestions.members : [], mentions)
   const pickerOpen = search !== null && !isSending
   const activeIndex = Math.min(activeMember, Math.max(0, candidates.length - 1))
   const pickerId = `internal-chat-mentions-${variant}`
@@ -75,14 +75,14 @@ export default function ChatComposer({ variant, draft, files, onFiles, sendError
     return () => { clearTimeout(timer); controller.abort() }
   }, [search])
 
-  const chooseMember = (member: ChatMentionMember) => {
+  const chooseMember = (member: ChatMentionCandidate) => {
     if (!query || !onMentionDraft) return
     const label = `@${member.name}`
     const text = draft.slice(0, query.start) + label + ' ' + draft.slice(query.end)
     if (text.length > 2000) return
-    onMentionDraft(text, [...editMentions(draft, text, mentions), {
-      type: 'user' as const, user_id: member.user_id, start: query.start, end: query.start + label.length,
-    }].sort((a, b) => a.start - b.start))
+    const mention: ChatDraftMention = { ...(member.user_id === 'all' ? { type: 'all' as const }
+      : { type: 'user' as const, user_id: member.user_id }), start: query.start, end: query.start + label.length }
+    onMentionDraft(text, [...editMentions(draft, text, mentions), mention].sort((a, b) => a.start - b.start))
     const position = query.start + label.length + 1
     setCaret(position)
     setDismissed('')

@@ -224,8 +224,9 @@ final class InternalChatService
     /** @param list<UploadedFile> $files */
     public function send(User $actor, string $text, string $clientMessageId, ?int $replyId = null, array $files = [], array $mentions = []): array
     {
-        abort_if(count($mentions) > 10 || collect($mentions)->contains(fn ($mention) => ($mention['type'] ?? null) !== 'user'), 422);
-        $mentions = array_map(fn (array $mention) => ['type' => 'user', 'user_id' => (int) $mention['user_id'],
+        abort_if(count($mentions) > 10 || collect($mentions)->contains(fn ($mention) => !in_array($mention['type'] ?? null, ['user', 'all'], true)), 422);
+        $mentions = array_map(fn (array $mention) => ['type' => $mention['type'],
+            ...($mention['type'] === 'user' ? ['user_id' => (int) ($mention['user_id'] ?? 0)] : []),
             'start' => (int) $mention['start'], 'end' => (int) $mention['end']], $mentions);
         usort($mentions, fn ($left, $right) => $left['start'] <=> $right['start']);
         if ($mentions) {
@@ -311,8 +312,11 @@ final class InternalChatService
                 abort_if($phaseTwo && ! $message->wasRecentlyCreated && $this->hidden($actor, $message->id), 404);
             }
             if ($message->wasRecentlyCreated) {
-                foreach (array_unique(array_column($resolvedMentions, 'user_id')) as $userId) {
-                    if ($userId === (int) $actor->id) continue;
+                // Broadcast recipients are resolved server-side, never taken from client IDs.
+                $recipients = collect($resolvedMentions)->contains(fn ($mention) => $mention['type'] === 'all')
+                    ? $this->memberQuery()->pluck('users.id')->all() : array_column($resolvedMentions, 'user_id');
+                foreach (array_unique($recipients) as $userId) {
+                    if ((int) $userId === (int) $actor->id) continue;
                     EmployeeNotification::create([
                         'user_id' => $userId, 'kind' => 'chat_mention', 'title' => 'チャットでメンションされました',
                         'message' => '社内チャットであなた宛てのメッセージがあります。',
@@ -340,12 +344,18 @@ final class InternalChatService
         $utf16 = mb_convert_encoding($text, 'UTF-16LE', 'UTF-8');
         $end = 0;
         foreach ($mentions as &$mention) {
-            $member = $members->get($mention['user_id']);
-            abort_unless($member && $mention['start'] >= $end && $mention['end'] > $mention['start']
+            $all = $mention['type'] === 'all';
+            $member = $all ? null : $members->get($mention['user_id']);
+            abort_unless(($all || $member) && $mention['start'] >= $end && $mention['end'] > $mention['start']
                 && $mention['end'] * 2 <= strlen($utf16), 422, 'メンションするメンバーを選び直してください。');
             $label = mb_convert_encoding(substr($utf16, $mention['start'] * 2, ($mention['end'] - $mention['start']) * 2), 'UTF-8', 'UTF-16LE');
-            abort_unless($label === '@'.$member->full_name, 422, 'メンションするメンバーを選び直してください。');
-            $mention['name'] = $member->full_name;
+            abort_unless($label === ($all ? '@all' : '@'.$member->full_name), 422, 'メンションするメンバーを選び直してください。');
+            if ($all) {
+                $prefix = mb_convert_encoding(substr($utf16, 0, $mention['start'] * 2), 'UTF-8', 'UTF-16LE');
+                $suffix = mb_convert_encoding(substr($utf16, $mention['end'] * 2), 'UTF-8', 'UTF-16LE');
+                abort_unless(preg_match('/(?:^|\s)$/u', $prefix) && preg_match('/^(?:$|\s|[、。！？!?.,:;])/u', $suffix), 422, '@allを選び直してください。');
+            }
+            $mention['name'] = $all ? 'all' : $member->full_name;
             $end = $mention['end'];
         }
         return $mentions;

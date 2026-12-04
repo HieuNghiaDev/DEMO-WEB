@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { loadTypeScript, productionArrow } from './helpers/loadTypeScript.mjs'
 
 const feature = name => resolve('src/features/internal-chat', name)
-const { editMentions, mentionQuery, trimmedMentions } = loadTypeScript(feature('chatMentions.ts'))
+const { editMentions, mentionCandidates, mentionQuery, trimmedMentions } = loadTypeScript(feature('chatMentions.ts'))
 const mention = { type: 'user', user_id: 7, start: 3, end: 11 }
 const text = '📎 @受信者 テスト 確認'
 
@@ -78,4 +78,31 @@ test('mention notifications target the shared chat message and reject unsafe IDs
   for (const id of [-1, 0, 1.5, '6', Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal(notificationDestination({ chat_message_id: id }).chatMessage, undefined)
   }
+})
+
+test('@all is suggested immediately, uses one broadcast tag and recognizes standalone typed labels', () => {
+  assert.deepEqual(mentionCandidates('', [], []), [{ user_id: 'all', name: 'all', employee_code: '全員に通知' }])
+  assert.equal(mentionCandidates('al', [], []).length, 1)
+  assert.equal(mentionCandidates('受信', [], []).length, 0)
+  assert.equal(mentionCandidates('', [], [{ type: 'all', start: 0, end: 4 }]).length, 0)
+  assert.deepEqual(trimmedMentions('  📎 @all。  ', []), [{ type: 'all', start: 3, end: 7 }])
+  assert.deepEqual(trimmedMentions('x@all @alligator @ALL', []), [])
+  assert.deepEqual(trimmedMentions('@all @all', [{ type: 'all', start: 0, end: 4 }]), [
+    { type: 'all', start: 0, end: 4 }, { type: 'all', start: 5, end: 9 },
+  ])
+  assert.deepEqual(editMentions('@all hello', 'Hi @all hello', [{ type: 'all', start: 0, end: 4 }]), [{ type: 'all', start: 3, end: 7 }])
+})
+
+test('@all uses structured multipart fields without any client supplied recipient IDs', async () => {
+  const requests = []
+  const api = loadTypeScript(feature('api.ts'), new Map([[resolve('src/services/api.ts'), {
+    post: async (...args) => { requests.push(args); return { data: { message: { id: 1 } } } },
+  }]]))
+  const all = { type: 'all', start: 0, end: 4 }
+  await api.sendChatMessage('@all Hello', 'all-key', undefined, undefined, [new File(['pdf'], 'file.pdf')], [all])
+  assert.equal(requests[0][1].get('mentions[0][type]'), 'all')
+  assert.equal(requests[0][1].get('mentions[0][user_id]'), null)
+  const MentionText = loadTypeScript(feature('ChatMentionText.tsx')).default
+  const html = renderToStaticMarkup(React.createElement(MentionText, { text: '@all Hello', mentions: [{ ...all, name: 'all' }] }))
+  assert.match(html, /title="全員へのメンション">@all<\/mark>/)
 })

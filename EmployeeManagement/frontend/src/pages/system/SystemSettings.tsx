@@ -47,6 +47,7 @@ import {
   chatNotificationEnabled,
   enableChatSystemNotifications,
   setChatNotificationEnabled,
+  testChatNotificationSound,
 } from '../../features/internal-chat/chatNotifications'
 import './systemSettings.css'
 
@@ -701,31 +702,12 @@ function ChatNotificationsPanel({ userId }: { userId: number }) {
   const [error, setError] = useState('')
   const [testPlayed, setTestPlayed] = useState(false)
 
-  const playPreviewSound = () => {
-    try {
-      if (typeof window === 'undefined' || !('AudioContext' in window)) return
-      const ctx = new AudioContext()
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      const now = ctx.currentTime
-      osc.type = 'sine'
-      osc.frequency.setValueAtTime(587.33, now)
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.16)
-      gain.gain.setValueAtTime(0.0001, now)
-      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35)
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-      osc.start(now)
-      osc.stop(now + 0.38)
-      setTestPlayed(true)
-      window.setTimeout(() => {
-        setTestPlayed(false)
-        void ctx.close().catch(() => undefined)
-      }, 1500)
-    } catch {
-      // Ignore audio errors if blocked by browser policy.
-    }
+  const playPreviewSound = async () => {
+    setError('')
+    const played = await testChatNotificationSound()
+    setTestPlayed(played)
+    if (!played) setError('通知音を再生できませんでした。ブラウザーと端末の音声設定を確認してください。')
+    else window.setTimeout(() => setTestPlayed(false), 1500)
   }
 
   const toggleSystem = async () => {
@@ -779,7 +761,7 @@ function ChatNotificationsPanel({ userId }: { userId: number }) {
                   </StatusBadge>
                 </span>
                 <span id="settings-chat-sound-help" className="mt-1 block text-xs leading-5 text-[var(--tm-text-secondary)]">
-                  オフにしても、あなた宛てのメンション（@指定）には通知音が鳴ります。
+                  オフにしても、あなた宛てのメンションと @all には通知音が鳴ります。初回はページをクリックして音声を有効にしてください。
                 </span>
               </span>
             </div>

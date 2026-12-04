@@ -1,4 +1,9 @@
-import type { ChatDraftMention } from './types'
+import type { ChatDraftMention, ChatMentionCandidate, ChatMentionMember } from './types'
+
+export function mentionCandidates(search: string | null, members: ChatMentionMember[], mentions: ChatDraftMention[]): ChatMentionCandidate[] {
+  const showAll = search !== null && 'all'.startsWith(search.trim().toLowerCase()) && !mentions.some(mention => mention.type === 'all')
+  return [...(showAll ? [{ user_id: 'all' as const, name: 'all' as const, employee_code: '全員に通知' }] : []), ...members]
+}
 
 export function editMentions(previous: string, next: string, mentions: ChatDraftMention[]): ChatDraftMention[] {
   let start = 0
@@ -20,6 +25,12 @@ export function mentionQuery(text: string, caret: number, mentions: ChatDraftMen
 export function trimmedMentions(text: string, mentions: ChatDraftMention[]): ChatDraftMention[] {
   const offset = text.length - text.trimStart().length
   const end = text.trimEnd().length
-  return mentions.filter(mention => mention.start >= offset && mention.end <= end)
+  const resolved = mentions.filter(mention => mention.start >= offset && mention.end <= end)
     .map(mention => ({ ...mention, start: mention.start - offset, end: mention.end - offset }))
+  // A standalone typed @all works too; email addresses and larger words are ordinary text.
+  for (const match of text.trim().matchAll(/(^|\s)@all(?=\s|$|[、。！？!?.,:;])/gu)) {
+    const start = match.index + match[1].length
+    if (!resolved.some(mention => start < mention.end && start + 4 > mention.start)) resolved.push({ type: 'all', start, end: start + 4 })
+  }
+  return resolved.sort((a, b) => a.start - b.start)
 }
